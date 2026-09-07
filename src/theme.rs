@@ -41,6 +41,10 @@ pub struct Theme {
     pub accent: Rgb,
     /// Tooltip fill.
     pub tooltip: Rgb,
+    /// Timeseries polyline.
+    pub series: Rgb,
+    /// Crosshair lines.
+    pub crosshair: Rgb,
 }
 
 impl Default for Theme {
@@ -55,6 +59,8 @@ impl Default for Theme {
             hover: Rgb::new(0x24, 0x30, 0x44),
             accent: Rgb::new(0x3d, 0x9e, 0xff),
             tooltip: Rgb::new(0x14, 0x18, 0x1f),
+            series: Rgb::new(0x3d, 0x9e, 0xff),
+            crosshair: Rgb::new(0xf0, 0x8c, 0x00),
         }
     }
 }

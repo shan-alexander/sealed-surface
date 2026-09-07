@@ -1,10 +1,10 @@
 [package]
 name = "sealed-surface"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.80"
 authors = ["Shan Alexander Newton"]
-description = "Non-extractable data surface: tables painted as glyphs, never as DOM text"
+description = "Non-extractable data surface: tables and timeseries as glyphs, never DOM text"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 keywords = ["visualization", "table", "privacy", "canvas", "security"]
@@ -34,7 +34,7 @@ path = "src/lib.rs"
 
 [dependencies]
 # Zero required dependencies. Optional backends (web, wgpu) must be additive
-# features and are not enabled in 0.1. See ROADMAP.md.
+# features and are not enabled in 0.2. See ROADMAP.md.
 
 [lints.rust]
 missing_docs = "warn"

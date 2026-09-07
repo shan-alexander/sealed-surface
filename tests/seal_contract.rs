@@ -1,8 +1,8 @@
 //! Load-bearing host-projection contract.
 
 use sealed_surface::{
-    AccessTier, CellValue, Column, FrameRequest, Grid, LicenseLens, Pointer, Row, SeriesLayout,
-    Surface, SurfaceMode, Viewport,
+    AccessTier, CellValue, Column, FrameRequest, Grid, LicenseLens, Pointer, Row, Series,
+    SeriesLayout, SeriesPoint, Surface, SurfaceMode, Viewport,
 };
 
 fn fixture_grid() -> Grid {
@@ -174,7 +174,54 @@ fn hit_map_returns_ids_not_values() {
 }
 
 #[test]
-fn series_layout_is_reserved() {
-    let err = SeriesLayout.render(&FrameRequest::full(Viewport::default()));
+fn series_scatter_is_reserved() {
+    let layout =
+        SeriesLayout::try_new(vec![Series::new(0, "px", vec![SeriesPoint::new(0.0, 1.0)])])
+            .expect("series");
+    let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
+    let err = layout.render_scatter(&surface, &FrameRequest::full(Viewport::window(320, 180)));
     assert!(err.is_err());
+}
+
+#[test]
+fn sealed_series_omits_tick_and_sample_values() {
+    let layout = SeriesLayout::try_new(vec![Series::new(
+        0,
+        "px",
+        vec![
+            SeriesPoint::new(0.0, 12.37),
+            SeriesPoint::new(1.0, 49.37),
+            SeriesPoint::new(2.0, 88.12),
+        ],
+    )])
+    .expect("series");
+    let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
+    let req = FrameRequest::full(Viewport::window(480, 220)).pointer(Pointer::new(200, 80));
+    let frame = surface.render_series(&layout, &req).expect("render");
+    assert_png(&frame.png);
+    let audit = frame.host.audit_text();
+    for secret in ["12.37", "49.37", "88.12"] {
+        assert!(
+            !audit.contains(secret),
+            "sealed series leaked {secret:?} in {audit:?}"
+        );
+    }
+    assert!(frame.host.clipboard.is_none());
+    let tip = frame.tooltip_png.expect("tooltip");
+    assert_png(&tip);
+}
+
+#[test]
+fn copyable_series_tsv_has_values() {
+    let layout = SeriesLayout::try_new(vec![Series::new(
+        0,
+        "px",
+        vec![SeriesPoint::new(0.0, 49.37)],
+    )])
+    .expect("series");
+    let surface = Surface::new(SurfaceMode::Copyable, LicenseLens::open());
+    let frame = surface
+        .render_series(&layout, &FrameRequest::full(Viewport::window(320, 180)))
+        .expect("render");
+    assert!(frame.host.audit_text().contains("49.37"));
 }

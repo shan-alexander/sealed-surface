@@ -150,6 +150,20 @@ fn column_override_is_stable_across_scroll() {
 }
 
 #[test]
+fn scroll_by_and_resize_column() {
+    let grid = tall_grid(40);
+    let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
+    let m = surface.metrics(&grid);
+    let vp = Viewport::window(240, 80).scroll_by(0, 18 * 5, &m);
+    assert_eq!(vp.origin_y, 18 * 5);
+    let over = Viewport::window(240, 80).scroll_by(0, 1_000_000, &m);
+    assert_eq!(over.origin_y, m.max_origin_y());
+    let resized = m.with_resized_column(0, 200);
+    assert_eq!(resized.col_widths[0], 200);
+    assert!(resized.content_width > m.content_width);
+}
+
+#[test]
 fn clamp_to_limits_origin() {
     let grid = tall_grid(12);
     let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());

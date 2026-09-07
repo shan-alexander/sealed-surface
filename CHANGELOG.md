@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-09-07
+
+Timeseries on the same painter. Scroll/resize helpers for hosts. Still not DRM / not OCR-proof.
+
+### Added
+- **Timeseries:** `Series`, `SeriesLayout::try_new` / `render`, `Surface::render_series`. Glyph axis ticks, polylines, LWC-style crosshair, PNG tooltips. Hits are `{series, point}` ids (`HitKind::Sample` / `TickX` / `TickY`). Scatter stays `UnsupportedLayout`.
+- `LicenseLens::apply_series`: point index is a “row”; unlicensed samples are dropped (no hidden y).
+- **Host helpers:** `Viewport::scroll_by`, `Pointer::new`, `TableMetrics::resize_column` / `with_resized_column`.
+- Examples: `scroll_resize`, `timeseries` write PNGs to `examples/renders/`.
+- Contract tests: sealed series greps omit `12.37` / `49.37` / `88.12`; copyable TSV contains them.
+
+### Changed
+- `SeriesLayout::render` now takes `(&Surface, &FrameRequest)` and paints a timeseries (breaking vs 0.1.0 stub).
+
+[0.2.0]: https://github.com/shan-alexander/sealed-surface/releases/tag/v0.2.0
+
 ## [0.1.0] - 2026-09-06
 
 Table-first sealed surface. Glyph-rasterized grids as PNG so cell values are
@@ -32,5 +48,5 @@ are reserved (`SeriesLayout` → `UnsupportedLayout`).
 
 Not signed: OCR, screenshots, WASM memory dumps, a determined camera.
 
-[Unreleased]: https://github.com/shan-alexander/sealed-surface/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/shan-alexander/sealed-surface/compare/v0.2.0...HEAD
 [0.1.0]: https://github.com/shan-alexander/sealed-surface/releases/tag/v0.1.0

@@ -130,6 +130,25 @@ impl Surface {
         self.theme = theme;
     }
 
+    /// Current theme.
+    #[must_use]
+    pub const fn theme(&self) -> Theme {
+        self.theme
+    }
+
+    /// Paint a timeseries ([`crate::SeriesLayout`]) with the same seal contract.
+    ///
+    /// # Errors
+    ///
+    /// Empty layout or raster failure.
+    pub fn render_series(
+        &self,
+        layout: &crate::SeriesLayout,
+        request: &FrameRequest,
+    ) -> Result<Frame, Error> {
+        crate::chart::render_timeseries(self, layout, request)
+    }
+
     /// Content size and column widths after the lens, without painting.
     #[must_use]
     pub fn metrics(&self, grid: &Grid) -> TableMetrics {

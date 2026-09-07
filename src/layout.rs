@@ -56,6 +56,14 @@ impl Viewport {
         self.origin_y = self.origin_y.min(body);
         self
     }
+
+    /// Pan by signed pixels, then [`Self::clamp_to`].
+    #[must_use]
+    pub fn scroll_by(self, dx: i32, dy: i32, metrics: &TableMetrics) -> Self {
+        let nx = (i64::from(self.origin_x) + i64::from(dx)).max(0) as u32;
+        let ny = (i64::from(self.origin_y) + i64::from(dy)).max(0) as u32;
+        self.scrolled(nx, ny).clamp_to(metrics)
+    }
 }
 
 /// Pointer in **pixmap** (window) pixel space.
@@ -67,17 +75,33 @@ pub struct Pointer {
     pub y: u32,
 }
 
+impl Pointer {
+    /// Construct.
+    #[must_use]
+    pub const fn new(x: u32, y: u32) -> Self {
+        Self { x, y }
+    }
+}
+
 /// What a pixel hit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HitKind {
     /// Column header.
     Header,
     /// Data cell.
     Cell,
+    /// Timeseries sample. `Hit.col_index` is series index; `row_index` is point index.
+    Sample,
+    /// X-axis tick (index in `col_index`).
+    TickX,
+    /// Y-axis tick (index in `col_index`).
+    TickY,
 }
 
 /// Opaque hit. **No values.**
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Hit {
     /// Row id (0 for header hits).
     pub row: RowId,
@@ -103,6 +127,7 @@ pub(crate) struct CellBox {
     pub w: u32,
     pub h: u32,
     pub header: bool,
+    pub kind: HitKind,
 }
 
 impl CellBox {
@@ -119,11 +144,7 @@ impl CellBox {
             col: self.col,
             row_index: self.row_index,
             col_index: self.col_index,
-            kind: if self.header {
-                HitKind::Header
-            } else {
-                HitKind::Cell
-            },
+            kind: self.kind,
         }
     }
 }
@@ -205,6 +226,33 @@ impl TableMetrics {
     #[must_use]
     pub fn max_origin_y(&self) -> u32 {
         self.row_count.saturating_mul(self.row_height)
+    }
+
+    /// Column widths with `index` set to `width` (clamped to ≥ 8px).
+    #[must_use]
+    pub fn resize_column(&self, index: usize, width: u32) -> Vec<u32> {
+        let mut widths = self.col_widths.clone();
+        if let Some(slot) = widths.get_mut(index) {
+            *slot = width.max(8);
+        }
+        widths
+    }
+
+    /// Metrics after a column resize (content width recomputed).
+    #[must_use]
+    pub fn with_resized_column(&self, index: usize, width: u32) -> Self {
+        let col_widths = self.resize_column(index, width);
+        let content_width = col_widths
+            .iter()
+            .copied()
+            .fold(0u32, u32::saturating_add)
+            .saturating_add(self.pad.saturating_mul(2))
+            .max(1);
+        Self {
+            content_width,
+            col_widths,
+            ..self.clone()
+        }
     }
 }
 
@@ -333,6 +381,7 @@ pub(crate) fn layout_visible(
                 w: vis_w,
                 h: HEADER_H,
                 header: true,
+                kind: HitKind::Header,
             });
         }
         x_content = x_content.saturating_add(w);
@@ -363,6 +412,7 @@ pub(crate) fn layout_visible(
                     w: vis_w,
                     h: (vis_y2 - vis_y1) as u32,
                     header: false,
+                    kind: HitKind::Cell,
                 });
             }
             x_content = x_content.saturating_add(w);

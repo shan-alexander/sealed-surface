@@ -1,6 +1,6 @@
 //! Non-extractable data surface.
 //!
-//! Paint tables (and later charts) as glyphs on a bitmap so cell values never
+//! Paint tables and timeseries as glyphs on a bitmap so cell values never
 //! appear as Unicode in a host DOM. Framework-agnostic. Zero required
 //! dependencies.
 //!
@@ -51,7 +51,7 @@ mod raster;
 mod surface;
 mod theme;
 
-pub use chart::{SeriesId, SeriesLayout, SeriesPoint};
+pub use chart::{Series, SeriesId, SeriesLayout, SeriesPoint};
 pub use error::Error;
 pub use host::{ClipboardPayload, HostProjection, HostText};
 pub use layout::{Hit, HitKind, HitMap, Pointer, TableMetrics, Viewport, MAX_PIXMAP_AXIS};

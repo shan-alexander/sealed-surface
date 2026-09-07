@@ -128,6 +128,25 @@ impl LicenseLens {
             rows,
         }
     }
+
+    /// Drop unlicensed **points** (index treated as a row). Original y is not kept.
+    #[must_use]
+    pub fn apply_series(&self, series: &[crate::chart::Series]) -> Vec<crate::chart::Series> {
+        series
+            .iter()
+            .map(|s| crate::chart::Series {
+                id: s.id,
+                name: s.name.clone(),
+                points: s
+                    .points
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i < self.sample_clear_rows)
+                    .map(|(_, p)| *p)
+                    .collect(),
+            })
+            .collect()
+    }
 }
 
 impl Default for LicenseLens {

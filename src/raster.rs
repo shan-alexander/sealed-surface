@@ -80,6 +80,33 @@ impl Pixmap {
         self.fill_rect(x, y, 1, h, color);
     }
 
+    pub(crate) fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Rgb) {
+        let mut x = x0;
+        let mut y = y0;
+        let dx = (x1 - x0).abs();
+        let sx = if x0 < x1 { 1 } else { -1 };
+        let dy = -(y1 - y0).abs();
+        let sy = if y0 < y1 { 1 } else { -1 };
+        let mut err = dx + dy;
+        loop {
+            if x >= 0 && y >= 0 {
+                self.put(x as u32, y as u32, color);
+            }
+            if x == x1 && y == y1 {
+                break;
+            }
+            let e2 = 2 * err;
+            if e2 >= dy {
+                err += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y += sy;
+            }
+        }
+    }
+
     pub(crate) fn put(&mut self, x: u32, y: u32, color: Rgb) {
         if x >= self.width || y >= self.height {
             return;

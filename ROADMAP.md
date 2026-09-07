@@ -1,8 +1,7 @@
 # sealed-surface — publish roadmap
 
-**Status:** unpublished workspace member (`0.1.0` in `Cargo.toml` is the *target* 0.1, not a crates.io release).  
-**Decision:** we **will** publish this crate. We will **not** publish the v0 scaffold as the flagship.  
-**Companion ADR:** [`docs/feats_and_lessons/adr_sealed_surface.md`](../docs/feats_and_lessons/adr_sealed_surface.md) (normative threat model + host contract). This file is the engineering plan.
+**Status:** crates.io `0.1.0` published; this tree is **0.2.0** (timeseries + host helpers).  
+**Companion:** [CHANGELOG.md](CHANGELOG.md). Threat model is unchanged.
 
 This crate is a **public library**. Kinna types stay out of the API. Kinna is a consumer (`kinna-admin`, later `kinna-cux`), not the product.
 
@@ -228,6 +227,5 @@ After 0.1 feels like a real grid in `kinna-admin` (scroll + resize), extract-or-
 
 ## 8. Current slice
 
-**Now:** 0.1 unpublished but publish-shaped — virtualized table, DEFLATE PNG, metrics, host examples, `#[non_exhaustive]` on evolving types, crates.io metadata pointed at `shan-alexander/sealed-surface`.  
-**Extract:** move this directory to its own git repo, `cargo publish`. Kinna then depends on crates.io.  
-**Then:** 0.2 timeseries on this painter.
+**Now:** 0.2.0 — timeseries + `scroll_by` / `resize_column` + `examples/renders`. Next: `cargo publish` 0.2.0.  
+**Then:** 0.3 scatter / treemap.
