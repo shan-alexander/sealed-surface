@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-09-06
+
+Table-first sealed surface. Glyph-rasterized grids as PNG so cell values are
+not DOM text, clipboard TSV, or tooltip JSON. Not DRM; not OCR-proof. Charts
+are reserved (`SeriesLayout` → `UnsupportedLayout`).
+
+### Added
+- `Surface::render` / `Surface::metrics`: lens → visible window → pixmap → DEFLATE PNG.
+- `SurfaceMode::{Sealed, Copyable}` on one painter. Sealed `HostProjection` is empty of cell Unicode; copyable TSV is the **visible window** only.
+- `LicenseLens` / `AccessTier`: unlicensed cells become `CellValue::Redacted` **before** paint (no hidden scalar). `apply` clones only licensed cells.
+- Virtualized table: sticky header, `Viewport.origin_*` scroll, `MAX_PIXMAP_AXIS` cap, remaining-content clamp.
+- `TableMetrics` + `Viewport::window` / `scrolled` / `clamp_to` for host scrollbars.
+- `FrameRequest` chain helpers (`pointer`, `caption`, `column_widths`).
+- Hit map of **visible** cells only; hits are `{row, col}` ids, never values.
+- Tooltip PNG (same font). In-crate zlib/DEFLATE (LZ77 + fixed Huffman); zero crates.io dependencies.
+- Contract tests (`tests/seal_contract.rs`) and virtualization tests (`tests/virtualize.rs`).
+- Examples: `paint_grid`, `host_contract`.
+
+### Threat model (signed)
+- A. DOM scrape — sealed host dump contains no fixture values.
+- B. Copy / Excel extensions — no TSV unless `Copyable`.
+- C. Tooltip / hit JSON — PNG + opaque hits.
+
+Not signed: OCR, screenshots, WASM memory dumps, a determined camera.
+
+[Unreleased]: https://github.com/shan-alexander/sealed-surface/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/shan-alexander/sealed-surface/releases/tag/v0.1.0
