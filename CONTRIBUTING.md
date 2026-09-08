@@ -9,4 +9,4 @@ This crate signs a **leak-surface contract**, not a pretty-printer.
 5. Library code: no `unwrap` / `expect`. Tests may.
 6. `cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test`
 
-Charts belong in 0.2 on **this** painter. Do not wrap Plotly / ECharts / lightweight-charts to fill the gap.
+Timeseries already live on **this** painter (0.2). Scatter/treemap are still reserved. Do not wrap Plotly / ECharts / lightweight-charts.

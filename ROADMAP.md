@@ -1,6 +1,6 @@
 # sealed-surface — publish roadmap
 
-**Status:** crates.io `0.1.0` published; this tree is **0.2.0** (timeseries + host helpers).  
+**Status:** crates.io `0.1.0` / `0.2.0` published; this tree is **0.3.1** (compact default, live gallery hover).  
 **Companion:** [CHANGELOG.md](CHANGELOG.md). Threat model is unchanged.
 
 This crate is a **public library**. Kinna types stay out of the API. Kinna is a consumer (`kinna-admin`, later `kinna-cux`), not the product.

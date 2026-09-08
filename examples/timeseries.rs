@@ -46,6 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let idle = sealed.render_series(&layout, &rest)?;
     fs::write(dir.join("ts_sealed.png"), &idle.png)?;
+    fs::write(dir.join("readme_chart.png"), &idle.png)?;
     let hit = sealed.render_series(&layout, &rest_hit)?;
     fs::write(dir.join("ts_crosshair.png"), &hit.png)?;
     if let Some(tip) = &hit.tooltip_png {

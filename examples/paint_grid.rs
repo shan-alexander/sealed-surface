@@ -68,6 +68,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(tip) = &frame.tooltip_png {
         fs::write(dir.join("tooltip.png"), tip)?;
     }
+    let renders = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/renders");
+    fs::create_dir_all(&renders)?;
+    fs::write(renders.join("readme_table.png"), &frame.png)?;
+    if let Some(tip) = &frame.tooltip_png {
+        fs::write(renders.join("readme_tooltip.png"), tip)?;
+    }
 
     println!("mode={:?} lens=trial", surface.mode());
     println!(
@@ -87,6 +93,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     surface.set_mode(SurfaceMode::Copyable);
     let copyable = surface.render(&grid, &req)?;
     println!("copyable TSV:\n{}", copyable.host.audit_text());
+
+    write_readme_shots(&renders)?;
+    Ok(())
+}
+
+fn write_readme_shots(renders: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut rows = Vec::new();
+    for i in 0..8u32 {
+        rows.push(Row::new(
+            i,
+            vec![
+                CellValue::text(format!("SKU-{i:03}")),
+                CellValue::float(12.0 + f64::from(i) * 2.15, 2),
+                CellValue::int(i64::from(i) * 4 + 3),
+            ],
+        ));
+    }
+    let grid = Grid::try_new(
+        vec![
+            Column::new(0, "sku"),
+            Column::new(1, "price"),
+            Column::new(2, "qty"),
+        ],
+        rows,
+    )?;
+    let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
+    let m = surface.metrics(&grid);
+    let frame = surface.render(
+        &grid,
+        &FrameRequest::full(Viewport::window(m.content_width.max(320), 200)),
+    )?;
+    fs::write(renders.join("readme_table.png"), &frame.png)?;
     Ok(())
 }
 

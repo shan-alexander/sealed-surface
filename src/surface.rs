@@ -92,7 +92,7 @@ pub struct Surface {
 }
 
 impl Surface {
-    /// Construct (0.3 default appearance).
+    /// Construct (compact 5×7 default appearance).
     #[must_use]
     pub fn new(mode: SurfaceMode, lens: LicenseLens) -> Self {
         Self {

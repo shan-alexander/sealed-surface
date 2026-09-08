@@ -1,7 +1,7 @@
 //! Optional look: type scale, chart style, composed appearance.
 //!
-//! [`Appearance::default`] is the 0.3 product look. [`TypeScale::compact`]
-//! restores 0.2.0 table metrics (5×7, row 18).
+//! [`Appearance::default`] uses compact 5×7 glyphs (same metrics as 0.2.0).
+//! [`TypeScale::large`] is 2×; [`TypeScale::xlarge`] is 3× — opt-in only.
 
 use crate::theme::{Rgb, Theme};
 
@@ -9,32 +9,32 @@ use crate::theme::{Rgb, Theme};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum TypeScale {
-    /// 5×7, row 18 — pixel-identical to 0.2.0.
-    Compact,
-    /// 5×7 at 2× (10×14). Default.
+    /// 5×7, row 18. Default (same metrics as 0.2.0).
     #[default]
-    Comfortable,
-    /// 5×7 at 3× (15×21).
+    Compact,
+    /// 5×7 at 2× (10×14). Opt-in; hard to read for long tables.
     Large,
+    /// 5×7 at 3× (15×21).
+    XLarge,
 }
 
 impl TypeScale {
-    /// 0.2.0 metrics.
+    /// Compact 5×7 (default).
     #[must_use]
     pub const fn compact() -> Self {
         Self::Compact
     }
 
-    /// Default readable scale.
-    #[must_use]
-    pub const fn comfortable() -> Self {
-        Self::Comfortable
-    }
-
-    /// Extra-large glyphs.
+    /// 2× scale.
     #[must_use]
     pub const fn large() -> Self {
         Self::Large
+    }
+
+    /// 3× scale.
+    #[must_use]
+    pub const fn xlarge() -> Self {
+        Self::XLarge
     }
 
     /// Integer scale of the 5×7 atlas.
@@ -42,8 +42,8 @@ impl TypeScale {
     pub const fn pixel(self) -> u32 {
         match self {
             Self::Compact => 1,
-            Self::Comfortable => 2,
-            Self::Large => 3,
+            Self::Large => 2,
+            Self::XLarge => 3,
         }
     }
 
@@ -58,8 +58,8 @@ impl TypeScale {
     pub const fn row_height(self) -> u32 {
         match self {
             Self::Compact => 18,
-            Self::Comfortable => 28,
-            Self::Large => 40,
+            Self::Large => 28,
+            Self::XLarge => 40,
         }
     }
 
@@ -68,8 +68,8 @@ impl TypeScale {
     pub const fn header_height(self) -> u32 {
         match self {
             Self::Compact => 20,
-            Self::Comfortable => 32,
-            Self::Large => 44,
+            Self::Large => 32,
+            Self::XLarge => 44,
         }
     }
 
@@ -78,8 +78,8 @@ impl TypeScale {
     pub const fn pad(self) -> u32 {
         match self {
             Self::Compact => 8,
-            Self::Comfortable => 12,
-            Self::Large => 16,
+            Self::Large => 12,
+            Self::XLarge => 16,
         }
     }
 
@@ -88,8 +88,8 @@ impl TypeScale {
     pub const fn cell_pad_x(self) -> u32 {
         match self {
             Self::Compact => 8,
-            Self::Comfortable => 12,
-            Self::Large => 16,
+            Self::Large => 12,
+            Self::XLarge => 16,
         }
     }
 
@@ -98,8 +98,8 @@ impl TypeScale {
     pub const fn min_col(self) -> u32 {
         match self {
             Self::Compact => 56,
-            Self::Comfortable => 88,
-            Self::Large => 120,
+            Self::Large => 88,
+            Self::XLarge => 120,
         }
     }
 
@@ -108,8 +108,8 @@ impl TypeScale {
     pub const fn max_col(self) -> u32 {
         match self {
             Self::Compact => 240,
-            Self::Comfortable => 360,
-            Self::Large => 480,
+            Self::Large => 360,
+            Self::XLarge => 480,
         }
     }
 
@@ -193,7 +193,7 @@ impl ChartStyle {
     }
 }
 
-/// Full look. Default is comfortable type + dark high-readability theme.
+/// Full look. Default is compact 5×7 + dark high-readability theme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Appearance {
@@ -211,48 +211,54 @@ impl Default for Appearance {
         Self {
             chart: ChartStyle::from_theme(&theme),
             theme,
-            type_scale: TypeScale::Comfortable,
+            type_scale: TypeScale::Compact,
         }
     }
 }
 
 impl Appearance {
-    /// 0.2.0 pixel metrics, current default palette.
+    /// Compact 5×7 (same as [`Default`]).
     #[must_use]
     pub fn compact() -> Self {
-        Self {
-            type_scale: TypeScale::Compact,
-            ..Self::default()
-        }
+        Self::default()
     }
 
-    /// Light page, dark text.
+    /// Light page, dark text, compact glyphs.
     #[must_use]
     pub fn light() -> Self {
         let theme = Theme::light();
         Self {
             chart: ChartStyle::from_theme(&theme),
             theme,
-            type_scale: TypeScale::Comfortable,
+            type_scale: TypeScale::Compact,
         }
     }
 
-    /// Near-max contrast (dark).
+    /// Near-max contrast (dark), compact glyphs.
     #[must_use]
     pub fn high_contrast() -> Self {
         let theme = Theme::high_contrast();
         Self {
             chart: ChartStyle::from_theme(&theme),
             theme,
-            type_scale: TypeScale::Comfortable,
+            type_scale: TypeScale::Compact,
         }
     }
 
-    /// Large glyphs, default dark theme.
+    /// 2× glyphs.
     #[must_use]
     pub fn large() -> Self {
         Self {
             type_scale: TypeScale::Large,
+            ..Self::default()
+        }
+    }
+
+    /// 3× glyphs.
+    #[must_use]
+    pub fn xlarge() -> Self {
+        Self {
+            type_scale: TypeScale::XLarge,
             ..Self::default()
         }
     }

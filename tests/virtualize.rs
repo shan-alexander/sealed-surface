@@ -251,3 +251,15 @@ fn compact_matches_0_2_row_height() {
     assert_eq!(m.pad, 8);
     assert_eq!(TypeScale::compact().advance(), 6);
 }
+
+#[test]
+fn default_type_scale_is_compact_not_large() {
+    let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
+    assert_eq!(surface.appearance().type_scale, TypeScale::Compact);
+    assert_eq!(Appearance::default().type_scale, TypeScale::Compact);
+    assert_eq!(Appearance::large().type_scale, TypeScale::Large);
+    assert_eq!(Appearance::xlarge().type_scale, TypeScale::XLarge);
+    let m = surface.metrics(&tall_grid(2));
+    assert_eq!(m.row_height, 18);
+    assert_eq!(Appearance::large().type_scale.row_height(), 28);
+}
