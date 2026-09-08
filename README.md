@@ -13,21 +13,23 @@ Sealed grids do not put values in the accessibility tree; the accessible egress
 is a licensed API the host already meters. Do not “fix a11y” with a hidden
 `<table>` — that hidden table *is* the scrape.
 
-Zero required crates.io dependencies. Tables (0.1) and timeseries (0.2) share
-one painter. Scatter/treemap are reserved.
+Zero required crates.io dependencies. Tables and timeseries share one painter.
+Default look is **comfortable** (2× glyphs, AA charts). `Appearance::compact()`
+is 0.2.0 pixels. Scatter/treemap are reserved.
 
 ```toml
 [dependencies]
-sealed-surface = "0.2"
+sealed-surface = "0.3"
 ```
 
 ```bash
 cargo test
-cargo run --example timeseries      # ticks, crosshair, trial lens
-cargo run --example scroll_resize   # clamp / scroll / column resize
+cargo run --example gallery         # http://127.0.0.1:3939/
+cargo run --example timeseries
+cargo run --example scroll_resize
 ```
 
-Renders: [`examples/renders/`](examples/renders/).
+Renders: [`examples/renders/`](examples/renders/). Gallery: [`examples/gallery.rs`](examples/gallery.rs).
 
 ---
 

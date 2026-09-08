@@ -3,11 +3,8 @@
 const W: usize = 5;
 const H: usize = 7;
 
-/// Glyph width in pixels including 1px gap.
-pub(crate) const ADVANCE: u32 = 6;
-
-pub(crate) fn measure(s: &str) -> u32 {
-    (s.chars().count() as u32).saturating_mul(ADVANCE)
+pub(crate) fn measure(s: &str, scale: crate::appearance::TypeScale) -> u32 {
+    (s.chars().count() as u32).saturating_mul(scale.advance())
 }
 
 /// 5×7 rows, bit 4 = leftmost pixel.
@@ -112,13 +109,22 @@ pub(crate) fn glyph(ch: char) -> [u8; H] {
     }
 }
 
-pub(crate) fn each_pixel(ch: char, mut f: impl FnMut(u32, u32)) {
+pub(crate) fn each_pixel_scaled(
+    ch: char,
+    scale: crate::appearance::TypeScale,
+    mut f: impl FnMut(u32, u32),
+) {
+    let p = scale.pixel();
     let rows = glyph(ch);
     for (y, row) in rows.iter().enumerate() {
         for x in 0..W {
             let bit = W - 1 - x;
             if row & (1 << bit) != 0 {
-                f(x as u32, y as u32);
+                for dy in 0..p {
+                    for dx in 0..p {
+                        f(x as u32 * p + dx, y as u32 * p + dy);
+                    }
+                }
             }
         }
     }

@@ -1,6 +1,7 @@
 # Examples
 
 ```bash
+cargo run --example gallery         # http://127.0.0.1:3939/  (all looks)
 cargo run --example paint_grid
 cargo run --example host_contract
 cargo run --example scroll_resize   # clamp / scroll / column resize

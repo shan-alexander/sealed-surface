@@ -227,5 +227,5 @@ After 0.1 feels like a real grid in `kinna-admin` (scroll + resize), extract-or-
 
 ## 8. Current slice
 
-**Now:** 0.2.0 — timeseries + `scroll_by` / `resize_column` + `examples/renders`. Next: `cargo publish` 0.2.0.  
-**Then:** 0.3 scatter / treemap.
+**Now:** 0.3.0 — `Appearance` / type scale / AA charts / gallery on :3939.  
+**Then:** scatter/treemap; optional outline-font feature.

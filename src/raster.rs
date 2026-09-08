@@ -80,33 +80,6 @@ impl Pixmap {
         self.fill_rect(x, y, 1, h, color);
     }
 
-    pub(crate) fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Rgb) {
-        let mut x = x0;
-        let mut y = y0;
-        let dx = (x1 - x0).abs();
-        let sx = if x0 < x1 { 1 } else { -1 };
-        let dy = -(y1 - y0).abs();
-        let sy = if y0 < y1 { 1 } else { -1 };
-        let mut err = dx + dy;
-        loop {
-            if x >= 0 && y >= 0 {
-                self.put(x as u32, y as u32, color);
-            }
-            if x == x1 && y == y1 {
-                break;
-            }
-            let e2 = 2 * err;
-            if e2 >= dy {
-                err += dy;
-                x += sx;
-            }
-            if e2 <= dx {
-                err += dx;
-                y += sy;
-            }
-        }
-    }
-
     pub(crate) fn put(&mut self, x: u32, y: u32, color: Rgb) {
         if x >= self.width || y >= self.height {
             return;
@@ -117,16 +90,112 @@ impl Pixmap {
         self.data[i + 2] = color.b;
     }
 
-    pub(crate) fn text(&mut self, x: u32, y: u32, s: &str, color: Rgb, max_w: u32) {
+    pub(crate) fn text_scaled(
+        &mut self,
+        x: u32,
+        y: u32,
+        s: &str,
+        color: Rgb,
+        max_w: u32,
+        scale: crate::appearance::TypeScale,
+    ) {
+        let adv = scale.advance();
         let mut cx = x;
         for ch in s.chars() {
-            if cx.saturating_sub(x).saturating_add(font::ADVANCE) > max_w {
+            if cx.saturating_sub(x).saturating_add(adv) > max_w {
                 break;
             }
-            font::each_pixel(ch, |px, py| {
+            font::each_pixel_scaled(ch, scale, |px, py| {
                 self.put(cx.saturating_add(px), y.saturating_add(py), color);
             });
-            cx = cx.saturating_add(font::ADVANCE);
+            cx = cx.saturating_add(adv);
+        }
+    }
+
+    pub(crate) fn get(&self, x: u32, y: u32) -> Option<Rgb> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let i = ((y as usize) * (self.width as usize) + (x as usize)) * 3;
+        Some(Rgb::new(self.data[i], self.data[i + 1], self.data[i + 2]))
+    }
+
+    pub(crate) fn blend(&mut self, x: u32, y: u32, color: Rgb, alpha: u8) {
+        let Some(bg) = self.get(x, y) else {
+            return;
+        };
+        self.put(x, y, bg.mix(color, alpha));
+    }
+
+    /// Xiaolin Wu anti-aliased line.
+    pub(crate) fn line_aa(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, color: Rgb) {
+        let mut x0 = x0;
+        let mut y0 = y0;
+        let mut x1 = x1;
+        let mut y1 = y1;
+        let steep = (y1 - y0).abs() > (x1 - x0).abs();
+        if steep {
+            core::mem::swap(&mut x0, &mut y0);
+            core::mem::swap(&mut x1, &mut y1);
+        }
+        if x0 > x1 {
+            core::mem::swap(&mut x0, &mut x1);
+            core::mem::swap(&mut y0, &mut y1);
+        }
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let gradient = if dx.abs() < 1e-9 { 1.0 } else { dy / dx };
+
+        let plot = |pm: &mut Self, x: i32, y: i32, a: f64| {
+            if x < 0 || y < 0 {
+                return;
+            }
+            let alpha = (a.clamp(0.0, 1.0) * 255.0) as u8;
+            if steep {
+                pm.blend(y as u32, x as u32, color, alpha);
+            } else {
+                pm.blend(x as u32, y as u32, color, alpha);
+            }
+        };
+
+        let xend = x0.round();
+        let yend = y0 + gradient * (xend - x0);
+        let xgap = 1.0 - (x0 + 0.5).fract();
+        let xpxl1 = xend as i32;
+        let ypxl1 = yend.floor() as i32;
+        plot(self, xpxl1, ypxl1, (1.0 - yend.fract()) * xgap);
+        plot(self, xpxl1, ypxl1 + 1, yend.fract() * xgap);
+        let mut intery = yend + gradient;
+
+        let xend2 = x1.round();
+        let yend2 = y1 + gradient * (xend2 - x1);
+        let xgap2 = (x1 + 0.5).fract();
+        let xpxl2 = xend2 as i32;
+        let ypxl2 = yend2.floor() as i32;
+        plot(self, xpxl2, ypxl2, (1.0 - yend2.fract()) * xgap2);
+        plot(self, xpxl2, ypxl2 + 1, yend2.fract() * xgap2);
+
+        let mut x = xpxl1 + 1;
+        while x < xpxl2 {
+            plot(self, x, intery.floor() as i32, 1.0 - intery.fract());
+            plot(self, x, intery.floor() as i32 + 1, intery.fract());
+            intery += gradient;
+            x += 1;
+        }
+    }
+
+    pub(crate) fn stroke_aa(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, color: Rgb, width: u8) {
+        self.line_aa(x0, y0, x1, y1, color);
+        if width >= 2 {
+            let dx = x1 - x0;
+            let dy = y1 - y0;
+            let len = (dx * dx + dy * dy).sqrt().max(1.0);
+            let ox = -dy / len * 0.7;
+            let oy = dx / len * 0.7;
+            self.line_aa(x0 + ox, y0 + oy, x1 + ox, y1 + oy, color);
+            if width >= 3 {
+                self.line_aa(x0 - ox, y0 - oy, x1 - ox, y1 - oy, color);
+            }
         }
     }
 

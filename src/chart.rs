@@ -1,8 +1,9 @@
 //! Timeseries layout on the sealed painter (no JS series, no SVG text).
 
+use crate::appearance::{Appearance, MarkerStyle, TypeScale};
 use crate::error::Error;
 use crate::host::{ClipboardPayload, HostProjection, HostText};
-use crate::layout::{CellBox, HitKind, HitMap, MAX_PIXMAP_AXIS, PAD};
+use crate::layout::{CellBox, HitKind, HitMap, MAX_PIXMAP_AXIS};
 use crate::model::{CellValue, Column, ColumnId, Grid, Row, RowId};
 use crate::raster::Pixmap;
 use crate::surface::{Frame, FrameRequest, Surface};
@@ -91,7 +92,7 @@ impl SeriesLayout {
         surface.render_series(self, request)
     }
 
-    /// Reserved. Scatter is 0.3.
+    /// Reserved. Scatter is 0.4.
     ///
     /// # Errors
     ///
@@ -115,31 +116,55 @@ pub(crate) fn render_timeseries(
     }
     let viewed_series = surface.lens().apply_series(&layout.series);
     let placeholder = surface.lens().style.glyph_str();
-    let theme = surface.theme();
+    let Appearance {
+        theme,
+        type_scale: scale,
+        chart: style,
+    } = surface.appearance();
 
     let vp = request.viewport;
     let pixmap_w = vp.width.clamp(1, MAX_PIXMAP_AXIS);
     let pixmap_h = vp.height.clamp(1, MAX_PIXMAP_AXIS);
     let mut pm = Pixmap::new(pixmap_w, pixmap_h, theme.background)?;
 
-    let left = 52u32;
-    let right = 10u32;
-    let top: u32 = if request.caption.is_some() { 18 } else { 10 };
-    let bottom = 22u32;
+    let left = scale.plot_left();
+    let right = scale.pad();
+    let top: u32 = if request.caption.is_some() {
+        scale.header_height()
+    } else {
+        scale.pad()
+    };
+    let bottom = scale.plot_bottom();
     let plot_x0 = left;
     let plot_y0 = top;
     let plot_w = pixmap_w.saturating_sub(left.saturating_add(right)).max(8);
     let plot_h = pixmap_h.saturating_sub(top.saturating_add(bottom)).max(8);
 
     if let Some(caption) = &request.caption {
-        pm.text(PAD, 4, caption, theme.accent, pixmap_w.saturating_sub(PAD));
+        pm.text_scaled(
+            scale.pad(),
+            scale.pixel(),
+            caption,
+            theme.accent,
+            pixmap_w.saturating_sub(scale.pad()),
+            scale,
+        );
     }
 
     let (xmin, xmax, ymin, ymax) = bounds(&viewed_series);
-    let xticks = axis_ticks(xmin, xmax, 5);
-    let yticks = axis_ticks(ymin, ymax, 5);
+    let ntick = usize::from(style.tick_count.max(2));
+    let (xmin, xmax, xticks) = if style.nice_ticks {
+        nice_axis(xmin, xmax, ntick)
+    } else {
+        (xmin, xmax, axis_ticks(xmin, xmax, ntick))
+    };
+    let (ymin, ymax, yticks) = if style.nice_ticks {
+        nice_axis(ymin, ymax, ntick)
+    } else {
+        (ymin, ymax, axis_ticks(ymin, ymax, ntick))
+    };
 
-    pm.fill_rect(plot_x0, plot_y0, plot_w, plot_h, theme.header);
+    pm.fill_rect(plot_x0, plot_y0, plot_w, plot_h, style.plot_background);
     pm.hline(plot_x0, plot_y0, plot_w, theme.grid);
     pm.hline(
         plot_x0,
@@ -158,14 +183,22 @@ pub(crate) fn render_timeseries(
     let mut buf = String::with_capacity(16);
     let mut boxes = Vec::new();
 
+    let grid_line = theme.grid;
     for (i, t) in yticks.iter().enumerate() {
         let py = map_y(*t, ymin, ymax, plot_y0, plot_h);
-        pm.hline(plot_x0, py, plot_w, theme.grid);
+        pm.hline(plot_x0, py, plot_w, grid_line);
         buf.clear();
         fmt_num(*t, &mut buf);
-        let tw = crate::font::measure(&buf).saturating_add(4);
+        let tw = crate::font::measure(&buf, scale).saturating_add(4);
         let tx = plot_x0.saturating_sub(tw.min(plot_x0));
-        pm.text(tx, py.saturating_sub(3), &buf, theme.text, tw);
+        pm.text_scaled(
+            tx,
+            py.saturating_sub(scale.pixel() * 3),
+            &buf,
+            theme.text,
+            tw,
+            scale,
+        );
         boxes.push(CellBox {
             row_index: None,
             col_index: i as u32,
@@ -174,19 +207,19 @@ pub(crate) fn render_timeseries(
             x: tx,
             y: py.saturating_sub(4),
             w: tw.max(8),
-            h: 12,
+            h: scale.row_height().clamp(12, 16),
             header: false,
             kind: HitKind::TickY,
         });
     }
     for (i, t) in xticks.iter().enumerate() {
         let px = map_x(*t, xmin, xmax, plot_x0, plot_w);
-        pm.vline(px, plot_y0, plot_h, theme.grid);
+        pm.vline(px, plot_y0, plot_h, grid_line);
         buf.clear();
         fmt_num(*t, &mut buf);
-        let tw = crate::font::measure(&buf).saturating_add(2);
+        let tw = crate::font::measure(&buf, scale).saturating_add(2);
         let ty = plot_y0.saturating_add(plot_h).saturating_add(4);
-        pm.text(px.saturating_sub(tw / 2), ty, &buf, theme.text, tw);
+        pm.text_scaled(px.saturating_sub(tw / 2), ty, &buf, theme.text, tw, scale);
         boxes.push(CellBox {
             row_index: None,
             col_index: i as u32,
@@ -195,26 +228,45 @@ pub(crate) fn render_timeseries(
             x: px.saturating_sub(tw / 2),
             y: ty,
             w: tw.max(8),
-            h: 10,
+            h: scale.row_height().clamp(10, 18),
             header: false,
             kind: HitKind::TickX,
         });
     }
 
-    let palette = [theme.series, theme.accent, theme.crosshair];
+    let baseline_y = plot_y0.saturating_add(plot_h.saturating_sub(1));
     for (si, series) in viewed_series.iter().enumerate() {
-        let color = palette[si % palette.len()];
-        let mut prev: Option<(i32, i32)> = None;
+        let color = style.series[si % style.series.len()];
+        let mut prev: Option<(u32, u32)> = None;
         for (pi, pt) in series.points.iter().enumerate() {
             let px = map_x(pt.x, xmin, xmax, plot_x0, plot_w);
             let py = map_y(pt.y, ymin, ymax, plot_y0, plot_h);
-            let xi = px as i32;
-            let yi = py as i32;
             if let Some((ax, ay)) = prev {
-                pm.line(ax, ay, xi, yi, color);
+                if style.area_fill {
+                    fill_area_segment(
+                        &mut pm,
+                        ax,
+                        ay,
+                        px,
+                        py,
+                        baseline_y,
+                        plot_x0,
+                        plot_x0 + plot_w,
+                        color,
+                        style.area_alpha,
+                    );
+                }
+                pm.stroke_aa(
+                    f64::from(ax),
+                    f64::from(ay),
+                    f64::from(px),
+                    f64::from(py),
+                    color,
+                    style.stroke_px,
+                );
             }
-            prev = Some((xi, yi));
-            let hit_w = 6u32;
+            prev = Some((px, py));
+            let hit_w = 8u32.max(scale.pixel() * 3);
             boxes.push(CellBox {
                 row_index: Some(pi as u32),
                 col_index: si as u32,
@@ -227,18 +279,22 @@ pub(crate) fn render_timeseries(
                 header: false,
                 kind: HitKind::Sample,
             });
+            if matches!(style.markers, MarkerStyle::Last) && pi + 1 == series.points.len() {
+                pm.fill_rect(px.saturating_sub(2), py.saturating_sub(2), 5, 5, color);
+            }
         }
         let legend_y = plot_y0.saturating_add(4);
         let legend_x = plot_x0
             .saturating_add(6)
-            .saturating_add((si as u32).saturating_mul(80));
-        pm.fill_rect(legend_x, legend_y, 8, 4, color);
-        pm.text(
-            legend_x.saturating_add(12),
+            .saturating_add((si as u32).saturating_mul(scale.advance() * 8 + 16));
+        pm.fill_rect(legend_x, legend_y, 10, 4, color);
+        pm.text_scaled(
+            legend_x.saturating_add(14),
             legend_y.saturating_sub(1),
             &series.name,
             theme.text,
-            70,
+            scale.advance() * 8,
+            scale,
         );
     }
 
@@ -265,21 +321,37 @@ pub(crate) fn render_timeseries(
     }
 
     if let Some((_, _, px, py, _)) = nearest {
-        pm.vline(px, plot_y0, plot_h, theme.crosshair);
-        pm.hline(plot_x0, py, plot_w, theme.crosshair);
-        pm.fill_rect(
-            px.saturating_sub(2),
-            py.saturating_sub(2),
-            5,
-            5,
+        pm.stroke_aa(
+            f64::from(px),
+            f64::from(plot_y0),
+            f64::from(px),
+            f64::from(plot_y0 + plot_h),
             theme.crosshair,
+            1,
         );
+        pm.stroke_aa(
+            f64::from(plot_x0),
+            f64::from(py),
+            f64::from(plot_x0 + plot_w),
+            f64::from(py),
+            theme.crosshair,
+            1,
+        );
+        if matches!(style.markers, MarkerStyle::Hover | MarkerStyle::Last) {
+            pm.fill_rect(
+                px.saturating_sub(3),
+                py.saturating_sub(3),
+                7,
+                7,
+                theme.crosshair,
+            );
+        }
     }
 
     let hits = HitMap { boxes };
     let tooltip_png = match (request.pointer, nearest) {
         (Some(_), Some((si, pi, _, _, _))) => {
-            series_tooltip(&viewed_series, si, pi, placeholder, theme)?
+            series_tooltip(&viewed_series, si, pi, placeholder, theme, scale)?
         }
         _ => None,
     };
@@ -308,6 +380,7 @@ fn series_tooltip(
     pi: usize,
     placeholder: &str,
     theme: crate::theme::Theme,
+    scale: TypeScale,
 ) -> Result<Option<Vec<u8>>, Error> {
     let Some(s) = series.get(si) else {
         return Ok(None);
@@ -322,10 +395,20 @@ fn series_tooltip(
     if s.points.is_empty() {
         label.push_str(placeholder);
     }
-    let tw = crate::font::measure(&label).saturating_add(16).max(48);
-    let mut pm = Pixmap::new(tw.max(40), 22, theme.tooltip)?;
+    let tw = crate::font::measure(&label, scale)
+        .saturating_add(16)
+        .max(48);
+    let th = scale.row_height().saturating_add(6).max(22);
+    let mut pm = Pixmap::new(tw.max(40), th, theme.tooltip)?;
     pm.fill_rect(0, 0, pm.width(), 1, theme.accent);
-    pm.text(6, 7, &label, theme.text, pm.width().saturating_sub(8));
+    pm.text_scaled(
+        6,
+        scale.pixel() * 2,
+        &label,
+        theme.text,
+        pm.width().saturating_sub(8),
+        scale,
+    );
     Ok(Some(pm.to_png()?))
 }
 
@@ -426,6 +509,94 @@ fn axis_ticks(min: f64, max: f64, n: usize) -> Vec<f64> {
     (0..n)
         .map(|i| min + span * (i as f64) / ((n - 1) as f64))
         .collect()
+}
+
+fn nice_num(x: f64, round: bool) -> f64 {
+    if x <= 0.0 || !x.is_finite() {
+        return 1.0;
+    }
+    let exp = x.log10().floor();
+    let f = x / 10f64.powf(exp);
+    let nf = if round {
+        if f < 1.5 {
+            1.0
+        } else if f < 3.0 {
+            2.0
+        } else if f < 7.0 {
+            5.0
+        } else {
+            10.0
+        }
+    } else if f <= 1.0 {
+        1.0
+    } else if f <= 2.0 {
+        2.0
+    } else if f <= 5.0 {
+        5.0
+    } else {
+        10.0
+    };
+    nf * 10f64.powf(exp)
+}
+
+fn nice_axis(min: f64, max: f64, ntick: usize) -> (f64, f64, Vec<f64>) {
+    let ntick = ntick.max(2);
+    let range = nice_num(max - min, false);
+    let step = nice_num(range / (ntick as f64 - 1.0), true).max(1e-9);
+    let lo = (min / step).floor() * step;
+    let hi = (max / step).ceil() * step;
+    let mut ticks = Vec::new();
+    let mut x = lo;
+    let mut guard = 0u32;
+    while x <= hi + step * 0.5 && guard < 32 {
+        ticks.push(x);
+        x += step;
+        guard += 1;
+    }
+    if ticks.len() < 2 {
+        ticks = axis_ticks(min, max, ntick);
+        return (min, max, ticks);
+    }
+    (lo, hi, ticks)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_area_segment(
+    pm: &mut Pixmap,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    baseline: u32,
+    clip_l: u32,
+    clip_r: u32,
+    color: crate::theme::Rgb,
+    alpha: u8,
+) {
+    let (xa, xb, ya, yb) = if x0 <= x1 {
+        (x0, x1, y0, y1)
+    } else {
+        (x1, x0, y1, y0)
+    };
+    if xb == xa {
+        return;
+    }
+    let dx = f64::from(xb - xa);
+    for x in xa..=xb {
+        if x < clip_l || x >= clip_r {
+            continue;
+        }
+        let t = f64::from(x - xa) / dx;
+        let y = (f64::from(ya) + (f64::from(yb) - f64::from(ya)) * t) as u32;
+        let (top, bot) = if y < baseline {
+            (y, baseline)
+        } else {
+            (baseline, y)
+        };
+        for yy in top..=bot {
+            pm.blend(x, yy, color, alpha);
+        }
+    }
 }
 
 fn map_x(x: f64, xmin: f64, xmax: f64, x0: u32, w: u32) -> u32 {

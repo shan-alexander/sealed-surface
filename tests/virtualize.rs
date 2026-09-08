@@ -1,8 +1,8 @@
 //! Viewport clip, sticky header, metrics, column override.
 
 use sealed_surface::{
-    CellValue, Column, FrameRequest, Grid, LicenseLens, Pointer, Row, Surface, SurfaceMode,
-    Viewport, MAX_PIXMAP_AXIS,
+    Appearance, CellValue, Column, FrameRequest, Grid, LicenseLens, Pointer, Row, Surface,
+    SurfaceMode, TypeScale, Viewport, MAX_PIXMAP_AXIS,
 };
 
 fn tall_grid(n: u32) -> Grid {
@@ -17,6 +17,10 @@ fn tall_grid(n: u32) -> Grid {
         ));
     }
     Grid::try_new(vec![Column::new(0, "sku"), Column::new(1, "n")], rows).expect("grid")
+}
+
+fn rh(surface: &Surface, grid: &Grid) -> u32 {
+    surface.metrics(grid).row_height
 }
 
 #[test]
@@ -76,14 +80,17 @@ fn scroll_changes_which_row_is_hit() {
         height: 140,
     };
     let mut req = FrameRequest::full(vp0);
-    req.pointer = Some(Pointer { x: 20, y: 36 });
+    let m = surface.metrics(&grid);
+    let px = m.pad + 20;
+    let py = m.pad + m.header_height + m.row_height / 2;
+    req.pointer = Some(Pointer { x: px, y: py });
     let top = surface.render(&grid, &req).expect("top");
-    let hit0 = top.hits.at(20, 36).expect("hit0");
+    let hit0 = top.hits.at(px, py).expect("hit0");
     assert_eq!(hit0.row_index, Some(0));
 
-    req.viewport.origin_y = 18 * 10;
+    req.viewport.origin_y = m.row_height * 10;
     let scrolled = surface.render(&grid, &req).expect("scrolled");
-    let hit_s = scrolled.hits.at(20, 36).expect("hit scrolled");
+    let hit_s = scrolled.hits.at(px, py).expect("hit scrolled");
     assert_eq!(hit_s.row_index, Some(10));
     assert!(scrolled.visible_row_start >= 9);
 }
@@ -94,11 +101,15 @@ fn sticky_header_stays_hittable_after_scroll() {
     let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
     let mut req = FrameRequest::full(Viewport {
         origin_x: 0,
-        origin_y: 18 * 20,
+        origin_y: rh(&surface, &grid) * 20,
         width: 400,
         height: 140,
     });
-    req.pointer = Some(Pointer { x: 24, y: 12 });
+    let m = surface.metrics(&grid);
+    req.pointer = Some(Pointer {
+        x: m.pad + 24,
+        y: m.pad + m.header_height / 2,
+    });
     let frame = surface.render(&grid, &req).expect("render");
     let hit = frame.hits.at(24, 12).expect("header");
     assert_eq!(hit.kind, sealed_surface::HitKind::Header);
@@ -144,7 +155,7 @@ fn column_override_is_stable_across_scroll() {
     });
     req.column_widths = Some(vec![120, 80]);
     let a = surface.render(&grid, &req).expect("a");
-    req.viewport.origin_y = 18 * 8;
+    req.viewport.origin_y = rh(&surface, &grid) * 8;
     let b = surface.render(&grid, &req).expect("b");
     assert_eq!(a.content_width, b.content_width);
 }
@@ -154,8 +165,8 @@ fn scroll_by_and_resize_column() {
     let grid = tall_grid(40);
     let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
     let m = surface.metrics(&grid);
-    let vp = Viewport::window(240, 80).scroll_by(0, 18 * 5, &m);
-    assert_eq!(vp.origin_y, 18 * 5);
+    let vp = Viewport::window(240, 80).scroll_by(0, (m.row_height * 5) as i32, &m);
+    assert_eq!(vp.origin_y, m.row_height * 5);
     let over = Viewport::window(240, 80).scroll_by(0, 1_000_000, &m);
     assert_eq!(over.origin_y, m.max_origin_y());
     let resized = m.with_resized_column(0, 200);
@@ -215,12 +226,28 @@ fn sealed_scroll_still_omits_values() {
     let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
     let mut req = FrameRequest::full(Viewport {
         origin_x: 0,
-        origin_y: 18,
+        origin_y: rh(&surface, &grid),
         width: 400,
         height: 100,
     });
-    req.pointer = Some(Pointer { x: 20, y: 40 });
+    let m = surface.metrics(&grid);
+    req.pointer = Some(Pointer {
+        x: m.pad + 20,
+        y: m.pad + m.header_height + m.row_height / 2,
+    });
     let frame = surface.render(&grid, &req).expect("render");
     assert!(!frame.host.audit_text().contains("ROW-"));
     assert!(frame.tooltip_png.is_some());
+}
+
+#[test]
+fn compact_matches_0_2_row_height() {
+    let grid = tall_grid(4);
+    let mut surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
+    surface.set_appearance(Appearance::compact());
+    let m = surface.metrics(&grid);
+    assert_eq!(m.row_height, 18);
+    assert_eq!(m.header_height, 20);
+    assert_eq!(m.pad, 8);
+    assert_eq!(TypeScale::compact().advance(), 6);
 }

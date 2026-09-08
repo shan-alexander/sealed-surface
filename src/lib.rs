@@ -38,6 +38,7 @@
 #![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+mod appearance;
 mod chart;
 mod deflate;
 mod error;
@@ -51,6 +52,7 @@ mod raster;
 mod surface;
 mod theme;
 
+pub use appearance::{Appearance, ChartStyle, MarkerStyle, TypeScale};
 pub use chart::{Series, SeriesId, SeriesLayout, SeriesPoint};
 pub use error::Error;
 pub use host::{ClipboardPayload, HostProjection, HostText};

@@ -3,6 +3,7 @@
 //! Layout is **viewport-clipped**. Column widths are a separate measure pass so
 //! scrolling does not reflow. Hit boxes exist only for on-screen cells.
 
+use crate::appearance::TypeScale;
 use crate::model::{ColumnId, Grid, RowId};
 
 /// Hard cap on one pixmap axis. Hosts that need more should tile.
@@ -179,14 +180,6 @@ impl HitMap {
     }
 }
 
-pub(crate) const PAD: u32 = 8;
-pub(crate) const ROW_H: u32 = 18;
-pub(crate) const HEADER_H: u32 = 20;
-pub(crate) const CHAR_W: u32 = 6;
-pub(crate) const CELL_PAD_X: u32 = 8;
-pub(crate) const MIN_COL: u32 = 56;
-pub(crate) const MAX_COL: u32 = 240;
-
 /// Content size and column widths. Does not depend on the viewport.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -267,16 +260,22 @@ pub(crate) struct TableGeom {
     pub row_end: u32,
     pub origin_x: u32,
     pub origin_y: u32,
+    pub pad: u32,
+    pub row_h: u32,
+    pub header_h: u32,
 }
 
 pub(crate) fn measure_col_widths(
     grid: &Grid,
     placeholder: &str,
     override_w: Option<&[u32]>,
+    scale: TypeScale,
 ) -> Vec<u32> {
     let n = grid.columns.len();
     let mut col_widths = Vec::with_capacity(n);
     let mut buf = String::with_capacity(32);
+    let adv = scale.advance();
+    let pad_x = scale.cell_pad_x();
     for (ci, col) in grid.columns.iter().enumerate() {
         if let Some(w) = override_w.and_then(|ws| ws.get(ci)).copied() {
             col_widths.push(w.max(8));
@@ -290,40 +289,46 @@ pub(crate) fn measure_col_widths(
                 max_chars = max_chars.max(buf.chars().count());
             }
         }
-        let w =
-            ((max_chars as u32).saturating_mul(CHAR_W) + CELL_PAD_X * 2).clamp(MIN_COL, MAX_COL);
+        let w = ((max_chars as u32).saturating_mul(adv) + pad_x * 2)
+            .clamp(scale.min_col(), scale.max_col());
         col_widths.push(w);
     }
     col_widths
 }
 
-pub(crate) fn content_size(n_rows: u32, col_widths: &[u32]) -> (u32, u32) {
+pub(crate) fn content_size(n_rows: u32, col_widths: &[u32], scale: TypeScale) -> (u32, u32) {
+    let pad = scale.pad();
     let content_w = col_widths
         .iter()
         .copied()
         .fold(0u32, u32::saturating_add)
-        .saturating_add(PAD.saturating_mul(2))
+        .saturating_add(pad.saturating_mul(2))
         .max(1);
-    let content_h = PAD
-        .saturating_add(HEADER_H)
-        .saturating_add(n_rows.saturating_mul(ROW_H))
-        .saturating_add(PAD)
+    let content_h = pad
+        .saturating_add(scale.header_height())
+        .saturating_add(n_rows.saturating_mul(scale.row_height()))
+        .saturating_add(pad)
         .max(1);
     (content_w, content_h)
 }
 
-pub(crate) fn metrics(grid: &Grid, placeholder: &str, override_w: Option<&[u32]>) -> TableMetrics {
-    let col_widths = measure_col_widths(grid, placeholder, override_w);
+pub(crate) fn metrics(
+    grid: &Grid,
+    placeholder: &str,
+    override_w: Option<&[u32]>,
+    scale: TypeScale,
+) -> TableMetrics {
+    let col_widths = measure_col_widths(grid, placeholder, override_w, scale);
     let n_rows = grid.rows.len() as u32;
-    let (content_width, content_height) = content_size(n_rows, &col_widths);
+    let (content_width, content_height) = content_size(n_rows, &col_widths, scale);
     TableMetrics {
         content_width,
         content_height,
         col_count: col_widths.len() as u32,
         col_widths,
-        row_height: ROW_H,
-        header_height: HEADER_H,
-        pad: PAD,
+        row_height: scale.row_height(),
+        header_height: scale.header_height(),
+        pad: scale.pad(),
         row_count: n_rows,
     }
 }
@@ -333,41 +338,45 @@ pub(crate) fn layout_visible(
     placeholder: &str,
     viewport: Viewport,
     override_w: Option<&[u32]>,
+    scale: TypeScale,
 ) -> TableGeom {
-    let col_widths = measure_col_widths(grid, placeholder, override_w);
+    let pad = scale.pad();
+    let row_h = scale.row_height();
+    let header_h = scale.header_height();
+    let col_widths = measure_col_widths(grid, placeholder, override_w, scale);
     let n_rows = grid.rows.len() as u32;
-    let (content_width, content_height) = content_size(n_rows, &col_widths);
+    let (content_width, content_height) = content_size(n_rows, &col_widths, scale);
 
     let origin_x = viewport.origin_x.min(content_width.saturating_sub(1));
-    let body_h = n_rows.saturating_mul(ROW_H);
+    let body_h = n_rows.saturating_mul(row_h);
     let origin_y = viewport.origin_y.min(body_h);
 
     let remain_w = content_width.saturating_sub(origin_x).max(1);
-    let remain_h = PAD
-        .saturating_add(HEADER_H)
+    let remain_h = pad
+        .saturating_add(header_h)
         .saturating_add(body_h.saturating_sub(origin_y))
-        .saturating_add(PAD)
+        .saturating_add(pad)
         .max(1);
     let pixmap_w = viewport.width.clamp(1, MAX_PIXMAP_AXIS).min(remain_w);
     let pixmap_h = viewport.height.clamp(1, MAX_PIXMAP_AXIS).min(remain_h);
 
-    let body_top = PAD + HEADER_H;
-    let first_row = origin_y / ROW_H;
+    let body_top = pad + header_h;
+    let first_row = origin_y.checked_div(row_h).unwrap_or(0);
     let mut row_end = first_row;
     if n_rows > 0 && pixmap_h > body_top {
         let visible_body = pixmap_h.saturating_sub(body_top);
-        let skip_px = origin_y % ROW_H;
+        let skip_px = origin_y % row_h;
         let rows_fit = visible_body
             .saturating_add(skip_px)
-            .saturating_add(ROW_H.saturating_sub(1))
-            / ROW_H;
+            .saturating_add(row_h.saturating_sub(1))
+            / row_h;
         row_end = first_row.saturating_add(rows_fit).min(n_rows);
-    } else if n_rows > 0 && pixmap_h > PAD {
+    } else if n_rows > 0 && pixmap_h > pad {
         row_end = first_row.saturating_add(1).min(n_rows);
     }
 
     let mut boxes = Vec::new();
-    let mut x_content = PAD;
+    let mut x_content = pad;
     for (ci, col) in grid.columns.iter().enumerate() {
         let w = col_widths[ci];
         if let Some((x, vis_w)) = clip_axis(x_content, w, origin_x, pixmap_w) {
@@ -377,9 +386,9 @@ pub(crate) fn layout_visible(
                 row: RowId(0),
                 col: col.id,
                 x,
-                y: PAD,
+                y: pad,
                 w: vis_w,
-                h: HEADER_H,
+                h: header_h,
                 header: true,
                 kind: HitKind::Header,
             });
@@ -391,14 +400,14 @@ pub(crate) fn layout_visible(
         let Some(row) = grid.rows.get(ri as usize) else {
             break;
         };
-        let y_pm = body_top as i64 + i64::from(ri) * i64::from(ROW_H) - i64::from(origin_y);
-        let y_bottom = y_pm + i64::from(ROW_H);
+        let y_pm = body_top as i64 + i64::from(ri) * i64::from(row_h) - i64::from(origin_y);
+        let y_bottom = y_pm + i64::from(row_h);
         let vis_y1 = y_pm.max(i64::from(body_top)).max(0);
         let vis_y2 = y_bottom.min(i64::from(pixmap_h));
         if vis_y2 <= vis_y1 {
             continue;
         }
-        let mut x_content = PAD;
+        let mut x_content = pad;
         for (ci, col) in grid.columns.iter().enumerate() {
             let w = col_widths[ci];
             if let Some((x, vis_w)) = clip_axis(x_content, w, origin_x, pixmap_w) {
@@ -430,6 +439,9 @@ pub(crate) fn layout_visible(
         row_end,
         origin_x,
         origin_y,
+        pad,
+        row_h,
+        header_h,
     }
 }
 

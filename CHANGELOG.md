@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-09-07
+
+Configurable look. Default is **comfortable** (2× glyphs, higher contrast, AA
+charts). `TypeScale::compact()` restores 0.2.0 table metrics.
+
+### Added
+- `Appearance` / `TypeScale` / `ChartStyle` / `MarkerStyle`. `Surface::set_appearance`.
+- `Theme::dark` (default, stronger contrast), `Theme::light`, `Theme::high_contrast`.
+- Integer glyph scale (1× / 2× / 3× of the crate-owned 5×7 atlas).
+- Xiaolin Wu AA strokes, 2px default, area fill, 1–2–5 nice ticks, plot well, 4-color series palette.
+- `examples/gallery.rs` — std HTTP gallery on `127.0.0.1:3939`.
+
+### Changed
+- Default `Surface` appearance is no longer 0.2 compact pixels. Use `Appearance::compact()` for the old metrics.
+
+[0.3.0]: https://github.com/shan-alexander/sealed-surface/releases/tag/v0.3.0
+
 ## [0.2.0] - 2026-09-07
 
 Timeseries on the same painter. Scroll/resize helpers for hosts. Still not DRM / not OCR-proof.
@@ -48,5 +65,5 @@ are reserved (`SeriesLayout` → `UnsupportedLayout`).
 
 Not signed: OCR, screenshots, WASM memory dumps, a determined camera.
 
-[Unreleased]: https://github.com/shan-alexander/sealed-surface/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/shan-alexander/sealed-surface/compare/v0.3.0...HEAD
 [0.1.0]: https://github.com/shan-alexander/sealed-surface/releases/tag/v0.1.0

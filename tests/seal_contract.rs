@@ -149,8 +149,12 @@ fn render_applies_lens_so_host_cannot_forget() {
 fn sealed_tooltip_is_png_not_host_text() {
     let grid = fixture_grid();
     let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
+    let m = surface.metrics(&grid);
     let mut req = FrameRequest::full(Viewport::default());
-    req.pointer = Some(Pointer { x: 20, y: 36 });
+    req.pointer = Some(Pointer {
+        x: m.pad + 12,
+        y: m.pad + m.header_height + m.row_height / 2,
+    });
     let frame = surface.render(&grid, &req).expect("render");
     assert!(
         frame.host.audit_text().is_empty(),
@@ -168,7 +172,11 @@ fn hit_map_returns_ids_not_values() {
     let frame = surface
         .render(&grid, &FrameRequest::full(Viewport::default()))
         .expect("render");
-    let hit = frame.hits.at(20, 36).expect("hit");
+    let m = surface.metrics(&grid);
+    let hit = frame
+        .hits
+        .at(m.pad + 12, m.pad + m.header_height + m.row_height / 2)
+        .expect("hit");
     assert_eq!(hit.col_index, 0);
     assert_eq!(hit.row_index, Some(0));
 }

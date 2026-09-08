@@ -1,10 +1,9 @@
 //! Public render entry.
 
+use crate::appearance::Appearance;
 use crate::error::Error;
 use crate::host::{ClipboardPayload, HostProjection, HostText};
-use crate::layout::{
-    self, HitMap, Pointer, TableGeom, TableMetrics, Viewport, HEADER_H, PAD, ROW_H,
-};
+use crate::layout::{self, HitMap, Pointer, TableGeom, TableMetrics, Viewport};
 use crate::lens::LicenseLens;
 use crate::mode::SurfaceMode;
 use crate::model::{CellValue, Grid};
@@ -89,17 +88,17 @@ pub struct Frame {
 pub struct Surface {
     mode: SurfaceMode,
     lens: LicenseLens,
-    theme: Theme,
+    appearance: Appearance,
 }
 
 impl Surface {
-    /// Construct.
+    /// Construct (0.3 default appearance).
     #[must_use]
     pub fn new(mode: SurfaceMode, lens: LicenseLens) -> Self {
         Self {
             mode,
             lens,
-            theme: Theme::default(),
+            appearance: Appearance::default(),
         }
     }
 
@@ -125,15 +124,32 @@ impl Surface {
         &self.lens
     }
 
-    /// Override theme.
+    /// Override theme (keeps type scale and chart style).
     pub fn set_theme(&mut self, theme: Theme) {
-        self.theme = theme;
+        self.appearance.theme = theme;
+        self.appearance.chart = crate::appearance::ChartStyle::from_theme(&theme);
     }
 
     /// Current theme.
     #[must_use]
     pub const fn theme(&self) -> Theme {
-        self.theme
+        self.appearance.theme
+    }
+
+    /// Replace the full look.
+    pub fn set_appearance(&mut self, appearance: Appearance) {
+        self.appearance = appearance;
+    }
+
+    /// Current look.
+    #[must_use]
+    pub const fn appearance(&self) -> Appearance {
+        self.appearance
+    }
+
+    /// Glyph / cell metrics only.
+    pub fn set_type_scale(&mut self, scale: crate::appearance::TypeScale) {
+        self.appearance.type_scale = scale;
     }
 
     /// Paint a timeseries ([`crate::SeriesLayout`]) with the same seal contract.
@@ -153,7 +169,12 @@ impl Surface {
     #[must_use]
     pub fn metrics(&self, grid: &Grid) -> TableMetrics {
         let viewed = self.lens.apply(grid);
-        layout::metrics(&viewed, self.lens.style.glyph_str(), None)
+        layout::metrics(
+            &viewed,
+            self.lens.style.glyph_str(),
+            None,
+            self.appearance.type_scale,
+        )
     }
 
     /// Apply lens, paint the **visible window**, encode PNG, build host projection.
@@ -165,18 +186,29 @@ impl Surface {
         let viewed = self.lens.apply(grid);
         let placeholder = self.lens.style.glyph_str();
         let override_w = request.column_widths.as_deref();
-        let geom = layout::layout_visible(&viewed, placeholder, request.viewport, override_w);
+        let geom = layout::layout_visible(
+            &viewed,
+            placeholder,
+            request.viewport,
+            override_w,
+            self.appearance.type_scale,
+        );
 
-        let mut pm = Pixmap::new(geom.pixmap_w, geom.pixmap_h, self.theme.background)?;
+        let mut pm = Pixmap::new(
+            geom.pixmap_w,
+            geom.pixmap_h,
+            self.appearance.theme.background,
+        )?;
         self.paint_table(&mut pm, &viewed, &geom, placeholder, request.pointer);
 
         if let Some(caption) = &request.caption {
-            pm.text(
-                PAD,
+            pm.text_scaled(
+                geom.pad,
                 1,
                 caption,
-                self.theme.accent,
-                geom.pixmap_w.saturating_sub(PAD),
+                self.appearance.theme.accent,
+                geom.pixmap_w.saturating_sub(geom.pad),
+                self.appearance.type_scale,
             );
         }
 
@@ -220,18 +252,22 @@ impl Surface {
         });
 
         let mut buf = String::with_capacity(32);
+        let theme = self.appearance.theme;
+        let scale = self.appearance.type_scale;
+        let inset = scale.pixel().saturating_mul(2).max(2);
         for b in &geom.boxes {
             if b.header {
                 let Some(col) = grid.columns.get(b.col_index as usize) else {
                     continue;
                 };
-                pm.fill_rect(b.x, b.y, b.w, b.h, self.theme.header);
-                pm.text(
-                    b.x.saturating_add(4),
-                    b.y.saturating_add(6),
+                pm.fill_rect(b.x, b.y, b.w, b.h, theme.header);
+                pm.text_scaled(
+                    b.x.saturating_add(inset),
+                    b.y.saturating_add(scale.pixel().saturating_mul(3)),
                     &col.header,
-                    self.theme.accent,
-                    b.w.saturating_sub(8),
+                    theme.accent,
+                    b.w.saturating_sub(inset * 2),
+                    scale,
                 );
                 continue;
             }
@@ -245,27 +281,28 @@ impl Surface {
                 h.row_index == b.row_index && h.col_index == b.col_index && !h.header
             });
             let fill = if matches!(cell, CellValue::Redacted) {
-                self.theme.redacted
+                theme.redacted
             } else if is_hover {
-                self.theme.hover
+                theme.hover
             } else {
-                self.theme.background
+                theme.background
             };
             pm.fill_rect(b.x, b.y, b.w, b.h, fill);
             buf.clear();
             let color = if matches!(cell, CellValue::Redacted) {
                 cell.write_paint(&mut buf, placeholder);
-                self.theme.redacted_text
+                theme.redacted_text
             } else {
                 cell.write_paint(&mut buf, placeholder);
-                self.theme.text
+                theme.text
             };
-            pm.text(
-                b.x.saturating_add(4),
-                b.y.saturating_add(5),
+            pm.text_scaled(
+                b.x.saturating_add(inset),
+                b.y.saturating_add(scale.pixel().saturating_mul(2)),
                 &buf,
                 color,
-                b.w.saturating_sub(8),
+                b.w.saturating_sub(inset * 2),
+                scale,
             );
         }
 
@@ -274,9 +311,11 @@ impl Surface {
 
     fn paint_gridlines(&self, pm: &mut Pixmap, geom: &TableGeom) {
         let table_w: u32 = geom.col_widths.iter().copied().sum();
-        let body_top = PAD + HEADER_H;
+        let pad = geom.pad;
+        let body_top = pad + geom.header_h;
+        let grid = self.appearance.theme.grid;
         let last_y = {
-            let y = i64::from(body_top) + i64::from(geom.row_end) * i64::from(ROW_H)
+            let y = i64::from(body_top) + i64::from(geom.row_end) * i64::from(geom.row_h)
                 - i64::from(geom.origin_y);
             y.clamp(
                 i64::from(body_top),
@@ -284,48 +323,33 @@ impl Surface {
             ) as u32
         };
 
-        if let Some((x, w)) = clip_hline(PAD, table_w, geom.origin_x, geom.pixmap_w) {
-            pm.hline(x, PAD, w, self.theme.grid);
+        if let Some((x, w)) = clip_hline(pad, table_w, geom.origin_x, geom.pixmap_w) {
+            pm.hline(x, pad, w, grid);
             if body_top < geom.pixmap_h {
-                pm.hline(
-                    x,
-                    body_top.min(geom.pixmap_h.saturating_sub(1)),
-                    w,
-                    self.theme.grid,
-                );
+                pm.hline(x, body_top.min(geom.pixmap_h.saturating_sub(1)), w, grid);
             }
         }
 
-        let v_h = last_y.saturating_sub(PAD).max(1);
-        let mut x_content = PAD;
+        let v_h = last_y.saturating_sub(pad).max(1);
+        let mut x_content = pad;
         for wcol in &geom.col_widths {
             if let Some((x, _)) = clip_vline(x_content, geom.origin_x, geom.pixmap_w) {
-                pm.vline(
-                    x,
-                    PAD,
-                    v_h.min(geom.pixmap_h.saturating_sub(PAD)),
-                    self.theme.grid,
-                );
+                pm.vline(x, pad, v_h.min(geom.pixmap_h.saturating_sub(pad)), grid);
             }
             x_content = x_content.saturating_add(*wcol);
         }
         if let Some((x, _)) = clip_vline(x_content, geom.origin_x, geom.pixmap_w) {
-            pm.vline(
-                x,
-                PAD,
-                v_h.min(geom.pixmap_h.saturating_sub(PAD)),
-                self.theme.grid,
-            );
+            pm.vline(x, pad, v_h.min(geom.pixmap_h.saturating_sub(pad)), grid);
         }
 
         for ri in geom.first_row..=geom.row_end {
-            let y =
-                i64::from(body_top) + i64::from(ri) * i64::from(ROW_H) - i64::from(geom.origin_y);
+            let y = i64::from(body_top) + i64::from(ri) * i64::from(geom.row_h)
+                - i64::from(geom.origin_y);
             if y < i64::from(body_top) || y >= i64::from(geom.pixmap_h) {
                 continue;
             }
-            if let Some((x, w)) = clip_hline(PAD, table_w, geom.origin_x, geom.pixmap_w) {
-                pm.hline(x, y as u32, w, self.theme.grid);
+            if let Some((x, w)) = clip_hline(pad, table_w, geom.origin_x, geom.pixmap_w) {
+                pm.hline(x, y as u32, w, grid);
             }
         }
     }
@@ -358,10 +382,21 @@ impl Surface {
         let mut body = String::new();
         cell.write_paint(&mut body, placeholder);
         let label = format!("{}: {body}", col.header);
-        let tw = font_width_padded(&label);
-        let mut pm = Pixmap::new(tw.max(40), 22, self.theme.tooltip)?;
-        pm.fill_rect(0, 0, pm.width(), 1, self.theme.accent);
-        pm.text(6, 7, &label, self.theme.text, pm.width().saturating_sub(8));
+        let scale = self.appearance.type_scale;
+        let tw = crate::font::measure(&label, scale)
+            .saturating_add(16)
+            .max(48);
+        let th = scale.row_height().saturating_add(4).max(22);
+        let mut pm = Pixmap::new(tw.max(40), th, self.appearance.theme.tooltip)?;
+        pm.fill_rect(0, 0, pm.width(), 1, self.appearance.theme.accent);
+        pm.text_scaled(
+            6,
+            scale.pixel().saturating_mul(2),
+            &label,
+            self.appearance.theme.text,
+            pm.width().saturating_sub(8),
+            scale,
+        );
         Ok(Some(pm.to_png()?))
     }
 
@@ -427,10 +462,6 @@ fn clip_vline(content_x: u32, origin: u32, pixmap_w: u32) -> Option<(u32, u32)> 
         return None;
     }
     Some((x as u32, 1))
-}
-
-fn font_width_padded(s: &str) -> u32 {
-    crate::font::measure(s).saturating_add(16).max(48)
 }
 
 impl Default for Surface {
