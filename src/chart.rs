@@ -52,7 +52,9 @@ impl Series {
     }
 }
 
-/// Timeseries chart. Scatter/treemap stay [`Error::UnsupportedLayout`].
+/// Timeseries or scatter. Same samples; paint encoding differs.
+///
+/// Treemap is [`crate::TreeLayout`] — a different encoding, not a series.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SeriesLayout {
     series: Vec<Series>,
@@ -92,24 +94,47 @@ impl SeriesLayout {
         surface.render_series(self, request)
     }
 
-    /// Reserved. Scatter is 0.4.
+    /// Scatter: same samples as [`Self::render`], unconnected markers (no polyline).
     ///
     /// # Errors
     ///
-    /// Always [`Error::UnsupportedLayout`].
+    /// Raster failure or empty layout.
     pub fn render_scatter(
         &self,
-        _surface: &Surface,
-        _request: &FrameRequest,
+        surface: &Surface,
+        request: &FrameRequest,
     ) -> Result<Frame, Error> {
-        Err(Error::UnsupportedLayout("scatter"))
+        surface.render_scatter(self, request)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlotKind {
+    Line,
+    Scatter,
 }
 
 pub(crate) fn render_timeseries(
     surface: &Surface,
     layout: &SeriesLayout,
     request: &FrameRequest,
+) -> Result<Frame, Error> {
+    render_plot(surface, layout, request, PlotKind::Line)
+}
+
+pub(crate) fn render_scatter_plot(
+    surface: &Surface,
+    layout: &SeriesLayout,
+    request: &FrameRequest,
+) -> Result<Frame, Error> {
+    render_plot(surface, layout, request, PlotKind::Scatter)
+}
+
+fn render_plot(
+    surface: &Surface,
+    layout: &SeriesLayout,
+    request: &FrameRequest,
+    kind: PlotKind,
 ) -> Result<Frame, Error> {
     if layout.series.is_empty() {
         return Err(Error::InvalidGrid("at least one series is required"));
@@ -241,29 +266,31 @@ pub(crate) fn render_timeseries(
         for (pi, pt) in series.points.iter().enumerate() {
             let px = map_x(pt.x, xmin, xmax, plot_x0, plot_w);
             let py = map_y(pt.y, ymin, ymax, plot_y0, plot_h);
-            if let Some((ax, ay)) = prev {
-                if style.area_fill {
-                    fill_area_segment(
-                        &mut pm,
-                        ax,
-                        ay,
-                        px,
-                        py,
-                        baseline_y,
-                        plot_x0,
-                        plot_x0 + plot_w,
+            if kind == PlotKind::Line {
+                if let Some((ax, ay)) = prev {
+                    if style.area_fill {
+                        fill_area_segment(
+                            &mut pm,
+                            ax,
+                            ay,
+                            px,
+                            py,
+                            baseline_y,
+                            plot_x0,
+                            plot_x0 + plot_w,
+                            color,
+                            style.area_alpha,
+                        );
+                    }
+                    pm.stroke_aa(
+                        f64::from(ax),
+                        f64::from(ay),
+                        f64::from(px),
+                        f64::from(py),
                         color,
-                        style.area_alpha,
+                        style.stroke_px,
                     );
                 }
-                pm.stroke_aa(
-                    f64::from(ax),
-                    f64::from(ay),
-                    f64::from(px),
-                    f64::from(py),
-                    color,
-                    style.stroke_px,
-                );
             }
             prev = Some((px, py));
             let hit_w = 8u32.max(scale.pixel() * 3);
@@ -279,7 +306,10 @@ pub(crate) fn render_timeseries(
                 header: false,
                 kind: HitKind::Sample,
             });
-            if matches!(style.markers, MarkerStyle::Last) && pi + 1 == series.points.len() {
+            if kind == PlotKind::Scatter {
+                let r = 2u32.max(scale.pixel());
+                paint_marker(&mut pm, px, py, color, r);
+            } else if matches!(style.markers, MarkerStyle::Last) && pi + 1 == series.points.len() {
                 pm.fill_rect(px.saturating_sub(2), py.saturating_sub(2), 5, 5, color);
             }
         }
@@ -609,7 +639,12 @@ fn map_y(y: f64, ymin: f64, ymax: f64, y0: u32, h: u32) -> u32 {
     y0 + (((1.0 - t) * f64::from(h.saturating_sub(1))) as u32)
 }
 
-fn fmt_num(v: f64, out: &mut String) {
+fn paint_marker(pm: &mut Pixmap, px: u32, py: u32, color: crate::theme::Rgb, r: u32) {
+    let d = r.saturating_mul(2).saturating_add(1);
+    pm.fill_rect(px.saturating_sub(r), py.saturating_sub(r), d, d, color);
+}
+
+pub(crate) fn fmt_num(v: f64, out: &mut String) {
     use std::fmt::Write as _;
     let _ = write!(out, "{v:.2}");
     while out.contains('.') && out.ends_with('0') {

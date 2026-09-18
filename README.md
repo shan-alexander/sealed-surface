@@ -19,13 +19,15 @@ Zero required crates.io dependencies. MSRV **1.80**. Default type scale is
 
 ```toml
 [dependencies]
-sealed-surface = "0.3.1"
+sealed-surface = "0.4"
 ```
 
 ```bash
 cargo test
 cargo run --example gallery         # http://127.0.0.1:3939/  live PNG hover
 cargo run --example timeseries
+cargo run --example scatter
+cargo run --example treemap
 cargo run --example host_contract
 ```
 
@@ -35,11 +37,15 @@ crates.io and GitHub READMEs are **static markdown**. They can show PNGs; they
 cannot run the hover host. These are the same bytes `Surface::render` /
 `render_series` emit. Live tooltips: `cargo run --example gallery`.
 
-![Sealed table (compact 5×7, trial lens)](https://raw.githubusercontent.com/shan-alexander/sealed-surface/v0.3.1/examples/renders/readme_table.png)
+![Sealed table (compact 5×7, trial lens)](https://raw.githubusercontent.com/shan-alexander/sealed-surface/v0.4.0/examples/renders/readme_table.png)
 
-![Sealed timeseries (AA stroke, area fill, nice ticks)](https://raw.githubusercontent.com/shan-alexander/sealed-surface/v0.3.1/examples/renders/readme_chart.png)
+![Sealed timeseries (AA stroke, area fill, nice ticks)](https://raw.githubusercontent.com/shan-alexander/sealed-surface/v0.4.0/examples/renders/readme_chart.png)
 
-![Tooltip is a PNG, not JSON](https://raw.githubusercontent.com/shan-alexander/sealed-surface/v0.3.1/examples/renders/readme_tooltip.png)
+![Tooltip is a PNG, not JSON](https://raw.githubusercontent.com/shan-alexander/sealed-surface/v0.4.0/examples/renders/readme_tooltip.png)
+
+![Sealed scatter (unconnected markers)](https://raw.githubusercontent.com/shan-alexander/sealed-surface/v0.4.0/examples/renders/readme_scatter.png)
+
+![Sealed treemap (squarified leaves)](https://raw.githubusercontent.com/shan-alexander/sealed-surface/v0.4.0/examples/renders/readme_tree.png)
 
 More frames: [`examples/renders/`](examples/renders/). Gallery source:
 [`examples/gallery.rs`](examples/gallery.rs).
@@ -83,8 +89,8 @@ Serve `frame.png` as `Content-Type: image/png`. Hover: map mouse → pixmap
 `(x, y)` → re-render with `FrameRequest::pointer` → serve `tooltip_png` as
 PNG (or HTTP 204 on miss). Never `response.json()`.
 
-Timeseries: `Surface::render_series(&SeriesLayout, &FrameRequest)` on the
-same painter. Scatter/treemap still return `Error::UnsupportedLayout`.
+Timeseries: `Surface::render_series`. Scatter: `Surface::render_scatter`
+(same `Series`, unconnected markers). Treemap: `Surface::render_tree(&TreeLayout)`.
 
 ---
 
@@ -311,7 +317,8 @@ src/
   mode.rs       Sealed | Copyable
   layout.rs     viewport clip + sticky header + HitMap (visible only)
   appearance.rs TypeScale, ChartStyle, Appearance
-  chart.rs      timeseries (scatter reserved)
+  chart.rs      timeseries + scatter
+  tree.rs       squarified treemap
   deflate.rs    in-crate zlib/DEFLATE
   font.rs       5×7 bitmap
   raster.rs     Pixmap + PNG encoder
@@ -356,8 +363,8 @@ Redacted`. `Redacted` cannot carry a hidden number. Library code returns
 |---|---|
 | **0.1** | Virtualized table, DEFLATE PNG, metrics, host examples |
 | **0.2** | Timeseries on this painter (crosshair as glyphs, no JS series) |
-| **0.3.1 (now)** | `Appearance`. Default **compact**; `large` is 2× opt-in; live gallery hover |
-| 0.4 | Scatter, treemap |
+| **0.3.1** | `Appearance`. Default **compact**; `large` is 2× opt-in; live gallery hover |
+| **0.4 (now)** | Scatter + squarified treemap on this painter |
 | 0.5 | Optional `web` / `wgpu` blit; values stay off the JS heap |
 | 0.6 | Optional glyph shuffle + tenant watermark (attribution, not OCR-proof) |
 | 0.7 | Server tiles for 100k-row grids |

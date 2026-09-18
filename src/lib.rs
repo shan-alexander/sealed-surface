@@ -1,6 +1,6 @@
 //! Non-extractable data surface.
 //!
-//! Paint tables and timeseries as glyphs on a bitmap so cell values never
+//! Paint tables, timeseries, scatter, and treemaps as glyphs on a bitmap so cell values never
 //! appear as Unicode in a host DOM. Framework-agnostic. Zero required
 //! dependencies.
 //!
@@ -51,6 +51,7 @@ mod model;
 mod raster;
 mod surface;
 mod theme;
+mod tree;
 
 pub use appearance::{Appearance, ChartStyle, MarkerStyle, TypeScale};
 pub use chart::{Series, SeriesId, SeriesLayout, SeriesPoint};
@@ -63,3 +64,4 @@ pub use model::{CellValue, Column, ColumnId, Grid, Row, RowId};
 pub use raster::Pixmap;
 pub use surface::{Frame, FrameRequest, Surface};
 pub use theme::{Rgb, Theme};
+pub use tree::{TreeId, TreeLayout, TreeNode};

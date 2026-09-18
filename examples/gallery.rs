@@ -13,13 +13,15 @@ use std::net::{TcpListener, TcpStream};
 
 use sealed_surface::{
     AccessTier, Appearance, CellValue, Column, FrameRequest, Grid, LicenseLens, Pointer, Row,
-    Series, SeriesLayout, SeriesPoint, Surface, SurfaceMode, Viewport,
+    Series, SeriesLayout, SeriesPoint, Surface, SurfaceMode, TreeLayout, TreeNode, Viewport,
 };
 
 #[derive(Clone, Copy)]
 enum Kind {
     Table,
     Series,
+    Scatter,
+    Tree,
 }
 
 struct Spec {
@@ -37,6 +39,8 @@ struct Spec {
 struct Gallery {
     grid: Grid,
     series: SeriesLayout,
+    scatter: SeriesLayout,
+    tree: TreeLayout,
     specs: BTreeMap<&'static str, Spec>,
 }
 
@@ -163,7 +167,7 @@ img.tip { position:absolute; pointer-events:none; display:none;
   image-rendering:pixelated; z-index:2; box-shadow:0 4px 16px #0008; }
 </style></head><body>
 <h1>sealed-surface gallery</h1>
-<p class="sub">Hover a <em>data cell</em> or the <em>plot well</em>. Tooltips are
+<p class="sub">Hover a <em>data cell</em>, <em>plot well</em>, or <em>treemap leaf</em>. Tooltips are
 <code>GET /i/…/tip.png?x=&amp;y=</code> → <code>image/png</code> (204 if miss — not JSON,
 not SSR). Default type scale is <strong>compact</strong> 5×7.
 <code>TypeScale::large()</code> is 2× opt-in (harder on the eyes). Not DRM; not OCR-proof.</p>
@@ -237,6 +241,8 @@ impl Gallery {
     fn build() -> Result<Self, sealed_surface::Error> {
         let grid = demo_grid();
         let series = demo_series()?;
+        let scatter = demo_scatter()?;
+        let tree = demo_tree()?;
         let vp_table = Viewport::window(520, 220);
         let vp_chart = Viewport::window(640, 280);
         let mut specs = BTreeMap::new();
@@ -444,10 +450,82 @@ impl Gallery {
                 widths: None,
             },
         );
+        add(
+            "sc-default",
+            Spec {
+                title: "Scatter · default",
+                blurb: "Unconnected markers. Same Series type, different encoding.",
+                kind: Kind::Scatter,
+                appearance: Appearance::default(),
+                mode: SurfaceMode::Sealed,
+                lens: LicenseLens::open(),
+                viewport: vp_chart,
+                caption: Some("scatter"),
+                widths: None,
+            },
+        );
+        add(
+            "sc-trial",
+            Spec {
+                title: "Scatter · trial lens",
+                blurb: "Two points kept per series.",
+                kind: Kind::Scatter,
+                appearance: Appearance::default(),
+                mode: SurfaceMode::Sealed,
+                lens: LicenseLens::from_tier(AccessTier::Trial),
+                viewport: vp_chart,
+                caption: Some("trial"),
+                widths: None,
+            },
+        );
+        add(
+            "tm-default",
+            Spec {
+                title: "Treemap · default",
+                blurb: "Squarified leaves. Hover a cell for PNG tooltip.",
+                kind: Kind::Tree,
+                appearance: Appearance::default(),
+                mode: SurfaceMode::Sealed,
+                lens: LicenseLens::open(),
+                viewport: Viewport::window(640, 320),
+                caption: Some("catalog"),
+                widths: None,
+            },
+        );
+        add(
+            "tm-trial",
+            Spec {
+                title: "Treemap · trial lens",
+                blurb: "Two leaves kept; areas reflow.",
+                kind: Kind::Tree,
+                appearance: Appearance::default(),
+                mode: SurfaceMode::Sealed,
+                lens: LicenseLens::from_tier(AccessTier::Trial),
+                viewport: Viewport::window(640, 320),
+                caption: Some("trial"),
+                widths: None,
+            },
+        );
+        add(
+            "tm-light",
+            Spec {
+                title: "Treemap · light",
+                blurb: "Same layout, light theme.",
+                kind: Kind::Tree,
+                appearance: Appearance::light(),
+                mode: SurfaceMode::Sealed,
+                lens: LicenseLens::open(),
+                viewport: Viewport::window(640, 320),
+                caption: Some("light"),
+                widths: None,
+            },
+        );
 
         Ok(Self {
             grid,
             series,
+            scatter,
+            tree,
             specs,
         })
     }
@@ -486,6 +564,8 @@ impl Gallery {
         let frame = match spec.kind {
             Kind::Table => s.render(&self.grid, &req)?,
             Kind::Series => s.render_series(&self.series, &req)?,
+            Kind::Scatter => s.render_scatter(&self.scatter, &req)?,
+            Kind::Tree => s.render_tree(&self.tree, &req)?,
         };
         Ok(frame.png)
     }
@@ -507,6 +587,8 @@ impl Gallery {
         let frame = match spec.kind {
             Kind::Table => s.render(&self.grid, &req)?,
             Kind::Series => s.render_series(&self.series, &req)?,
+            Kind::Scatter => s.render_scatter(&self.scatter, &req)?,
+            Kind::Tree => s.render_tree(&self.tree, &req)?,
         };
         Ok(frame.tooltip_png)
     }
@@ -547,4 +629,48 @@ fn demo_series() -> Result<SeriesLayout, sealed_surface::Error> {
         qty.push(SeriesPoint::new(x, 10.0 + 4.0 * (x * 0.18).cos()));
     }
     SeriesLayout::try_new(vec![Series::new(0, "px", px), Series::new(1, "qty", qty)])
+}
+
+fn demo_scatter() -> Result<SeriesLayout, sealed_surface::Error> {
+    let mut a = Vec::new();
+    let mut b = Vec::new();
+    for i in 0..28u32 {
+        let t = f64::from(i);
+        a.push(SeriesPoint::new(
+            6.0 + (t * 0.37).sin() * 5.0 + t * 0.12,
+            22.0 + (t * 0.51).cos() * 8.0,
+        ));
+        b.push(SeriesPoint::new(
+            18.0 + (t * 0.29).cos() * 6.0,
+            12.0 + (t * 0.41).sin() * 7.0 + t * 0.15,
+        ));
+    }
+    SeriesLayout::try_new(vec![Series::new(0, "a", a), Series::new(1, "b", b)])
+}
+
+fn demo_tree() -> Result<TreeLayout, sealed_surface::Error> {
+    TreeLayout::try_new(TreeNode::branch(
+        0,
+        "catalog",
+        vec![
+            TreeNode::branch(
+                1,
+                "apparel",
+                vec![
+                    TreeNode::leaf(2, "shirts", 42.0),
+                    TreeNode::leaf(3, "pants", 18.0),
+                    TreeNode::leaf(4, "hats", 9.0),
+                ],
+            ),
+            TreeNode::branch(
+                5,
+                "home",
+                vec![
+                    TreeNode::leaf(6, "lamps", 21.0),
+                    TreeNode::leaf(7, "rugs", 14.0),
+                ],
+            ),
+            TreeNode::leaf(8, "other", 7.0),
+        ],
+    ))
 }

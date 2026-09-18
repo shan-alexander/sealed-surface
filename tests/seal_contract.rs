@@ -2,7 +2,7 @@
 
 use sealed_surface::{
     AccessTier, CellValue, Column, FrameRequest, Grid, LicenseLens, Pointer, Row, Series,
-    SeriesLayout, SeriesPoint, Surface, SurfaceMode, Viewport,
+    SeriesLayout, SeriesPoint, Surface, SurfaceMode, TreeLayout, TreeNode, Viewport,
 };
 
 fn fixture_grid() -> Grid {
@@ -182,13 +182,108 @@ fn hit_map_returns_ids_not_values() {
 }
 
 #[test]
-fn series_scatter_is_reserved() {
-    let layout =
-        SeriesLayout::try_new(vec![Series::new(0, "px", vec![SeriesPoint::new(0.0, 1.0)])])
-            .expect("series");
+fn sealed_scatter_omits_sample_values() {
+    let layout = SeriesLayout::try_new(vec![Series::new(
+        0,
+        "px",
+        vec![
+            SeriesPoint::new(0.0, 12.37),
+            SeriesPoint::new(1.0, 49.37),
+            SeriesPoint::new(2.0, 88.12),
+        ],
+    )])
+    .expect("series");
     let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
-    let err = layout.render_scatter(&surface, &FrameRequest::full(Viewport::window(320, 180)));
-    assert!(err.is_err());
+    let req = FrameRequest::full(Viewport::window(480, 220)).pointer(Pointer::new(200, 80));
+    let frame = surface.render_scatter(&layout, &req).expect("render");
+    assert_png(&frame.png);
+    let audit = frame.host.audit_text();
+    for secret in ["12.37", "49.37", "88.12"] {
+        assert!(
+            !audit.contains(secret),
+            "sealed scatter leaked {secret:?} in {audit:?}"
+        );
+    }
+    assert!(frame.host.clipboard.is_none());
+    let tip = frame.tooltip_png.expect("tooltip");
+    assert_png(&tip);
+}
+
+#[test]
+fn copyable_scatter_tsv_has_values() {
+    let layout = SeriesLayout::try_new(vec![Series::new(
+        0,
+        "px",
+        vec![SeriesPoint::new(0.0, 49.37)],
+    )])
+    .expect("series");
+    let surface = Surface::new(SurfaceMode::Copyable, LicenseLens::open());
+    let frame = surface
+        .render_scatter(&layout, &FrameRequest::full(Viewport::window(320, 180)))
+        .expect("render");
+    assert!(frame.host.audit_text().contains("49.37"));
+}
+
+fn fixture_tree() -> TreeLayout {
+    TreeLayout::try_new(TreeNode::branch(
+        0,
+        "catalog",
+        vec![
+            TreeNode::leaf(1, "alpha", 12.37),
+            TreeNode::leaf(2, "beta", 49.37),
+            TreeNode::leaf(3, "gamma", 88.12),
+        ],
+    ))
+    .expect("tree")
+}
+
+#[test]
+fn sealed_tree_omits_leaf_values() {
+    let layout = fixture_tree();
+    let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
+    let req = FrameRequest::full(Viewport::window(480, 240)).pointer(Pointer::new(40, 40));
+    let frame = surface.render_tree(&layout, &req).expect("render");
+    assert_png(&frame.png);
+    let audit = frame.host.audit_text();
+    for secret in ["12.37", "49.37", "88.12"] {
+        assert!(
+            !audit.contains(secret),
+            "sealed treemap leaked {secret:?} in {audit:?}"
+        );
+    }
+    assert!(frame.host.clipboard.is_none());
+}
+
+#[test]
+fn copyable_tree_tsv_has_values() {
+    let layout = fixture_tree();
+    let surface = Surface::new(SurfaceMode::Copyable, LicenseLens::open());
+    let frame = surface
+        .render_tree(&layout, &FrameRequest::full(Viewport::window(320, 180)))
+        .expect("render");
+    let audit = frame.host.audit_text();
+    assert!(audit.contains("49.37"), "{audit:?}");
+    assert!(audit.contains("beta"), "{audit:?}");
+}
+
+#[test]
+fn trial_lens_drops_tree_leaves() {
+    let layout = fixture_tree();
+    let surface = Surface::new(
+        SurfaceMode::Copyable,
+        LicenseLens::from_tier(AccessTier::Trial),
+    );
+    let frame = surface
+        .render_tree(&layout, &FrameRequest::full(Viewport::window(320, 180)))
+        .expect("render");
+    let audit = frame.host.audit_text();
+    assert!(audit.contains("12.37"), "{audit:?}");
+    assert!(audit.contains("49.37"), "{audit:?}");
+    assert!(
+        !audit.contains("88.12"),
+        "trial treemap kept unlicensed leaf: {audit:?}"
+    );
+    assert_eq!(frame.viewed.rows.len(), 2);
 }
 
 #[test]

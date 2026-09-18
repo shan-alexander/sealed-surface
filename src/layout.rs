@@ -98,6 +98,8 @@ pub enum HitKind {
     TickX,
     /// Y-axis tick (index in `col_index`).
     TickY,
+    /// Treemap node. `Hit.col` is [`crate::TreeId`]; `row_index` is leaf index when the node is a leaf.
+    Node,
 }
 
 /// Opaque hit. **No values.**

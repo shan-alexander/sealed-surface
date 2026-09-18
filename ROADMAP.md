@@ -1,6 +1,6 @@
 # sealed-surface — publish roadmap
 
-**Status:** crates.io `0.1.0` / `0.2.0` published; this tree is **0.3.1** (compact default, live gallery hover).  
+**Status:** crates.io through `0.3.1`; this tree is **0.4.0** (scatter + treemap).  
 **Companion:** [CHANGELOG.md](CHANGELOG.md). Threat model is unchanged.
 
 This crate is a **public library**. Kinna types stay out of the API. Kinna is a consumer (`kinna-admin`, later `kinna-cux`), not the product.
@@ -80,10 +80,11 @@ Table-first. Charts are 0.2, not a reason to delay 0.1.
 | **0.1.0 (this hardening, unpublished until bar)** | Virtualized table + sticky header + column width override + **real DEFLATE PNG** + `TableMetrics` + host examples + brutal tests | See §6 |
 | **0.1.x** | Column resize feel, scroll helpers, paint_str reuse, fill_rect scanline (if not already), docs.rs polish, `#[non_exhaustive]` | still zero host values |
 | **0.2.0** | Timeseries layout on **this** painter (crosshair as glyphs, no JS series). Same contract tests on tick labels. | `SeriesLayout::render` no longer `UnsupportedLayout` for timeseries |
-| **0.3.0** | Scatter + treemap encodings | |
-| **0.4.0** | Optional `web` WASM blit; optional `wgpu`. Values stay off the JS heap. | |
-| **0.5.0** | Optional glyph-id shuffle + tenant watermark (**attribution**, not OCR-proof) | |
-| **0.6.0** | Server tile protocol for 100k-row grids (map tiles, not one PNG) | |
+| **0.3.x** | Appearance / compact default / gallery hover | landed |
+| **0.4.0 (this)** | Scatter + treemap encodings | `render_scatter` / `TreeLayout::render` |
+| **0.5.0** | Optional `web` WASM blit; optional `wgpu`. Values stay off the JS heap. | |
+| **0.6.0** | Optional glyph-id shuffle + tenant watermark (**attribution**, not OCR-proof) | |
+| **0.7.0** | Server tile protocol for 100k-row grids (map tiles, not one PNG) | |
 
 Do not wait for 0.2 to publish 0.1. Publish as **table-first**. Do not publish before the 0.1 bar.
 

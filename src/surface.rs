@@ -165,6 +165,32 @@ impl Surface {
         crate::chart::render_timeseries(self, layout, request)
     }
 
+    /// Scatter: same samples as [`Self::render_series`], unconnected markers.
+    ///
+    /// # Errors
+    ///
+    /// Empty layout or raster failure.
+    pub fn render_scatter(
+        &self,
+        layout: &crate::SeriesLayout,
+        request: &FrameRequest,
+    ) -> Result<Frame, Error> {
+        crate::chart::render_scatter_plot(self, layout, request)
+    }
+
+    /// Squarified treemap ([`crate::TreeLayout`]).
+    ///
+    /// # Errors
+    ///
+    /// Raster failure or empty mass after the lens (still paints an empty well).
+    pub fn render_tree(
+        &self,
+        layout: &crate::TreeLayout,
+        request: &FrameRequest,
+    ) -> Result<Frame, Error> {
+        crate::tree::render_tree(self, layout, request)
+    }
+
     /// Content size and column widths after the lens, without painting.
     #[must_use]
     pub fn metrics(&self, grid: &Grid) -> TableMetrics {

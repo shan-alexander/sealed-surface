@@ -1,10 +1,10 @@
 [package]
 name = "sealed-surface"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.80"
 authors = ["Shan Alexander Newton"]
-description = "Non-extractable data surface: tables and timeseries as glyphs, never DOM text"
+description = "Non-extractable data surface: tables, timeseries, scatter, treemap as glyphs, never DOM text"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 keywords = ["visualization", "table", "privacy", "canvas", "security"]

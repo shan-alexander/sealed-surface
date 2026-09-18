@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-09-08
+
+Scatter and squarified treemap on the **same painter**. Still not DRM / not OCR-proof.
+
+### Added
+- **Scatter:** `Surface::render_scatter` / `SeriesLayout::render_scatter`. Same `Series` samples as timeseries; unconnected markers, axes, crosshair, PNG tooltips. Hits stay `{series, point}` (`HitKind::Sample`).
+- **Treemap:** `TreeNode` / `TreeLayout` / `TreeId`. Squarified layout (Bruls / van Wijk). Leaf area is mass; labels are glyphs. `HitKind::Node`. Trial lens keeps two leaves (DFS) and reflows.
+- Examples: `scatter`, `treemap`. Gallery cards `sc-*` / `tm-*`.
+
+### Changed
+- `SeriesLayout::render_scatter` no longer returns `UnsupportedLayout`.
+
+[0.4.0]: https://github.com/shan-alexander/sealed-surface/releases/tag/v0.4.0
+
 ## [0.3.1] - 2026-09-08
 
 ### Changed
@@ -75,5 +89,5 @@ are reserved (`SeriesLayout` → `UnsupportedLayout`).
 
 Not signed: OCR, screenshots, WASM memory dumps, a determined camera.
 
-[Unreleased]: https://github.com/shan-alexander/sealed-surface/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/shan-alexander/sealed-surface/compare/v0.4.0...HEAD
 [0.1.0]: https://github.com/shan-alexander/sealed-surface/releases/tag/v0.1.0
