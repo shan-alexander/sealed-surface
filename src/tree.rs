@@ -3,7 +3,7 @@
 use crate::appearance::{Appearance, TypeScale};
 use crate::chart::fmt_num;
 use crate::error::Error;
-use crate::host::{ClipboardPayload, HostProjection, HostText};
+use crate::host::{push_tsv_field, ClipboardPayload, HostProjection, HostText};
 use crate::layout::{CellBox, HitKind, HitMap, Pointer, MAX_PIXMAP_AXIS};
 use crate::lens::LicenseLens;
 use crate::model::{CellValue, Column, ColumnId, Grid, Row, RowId};
@@ -485,7 +485,7 @@ fn tree_host(surface: &Surface, request: &FrameRequest, root: &TreeNode) -> Host
 
 fn write_leaf_tsv(node: &TreeNode, tsv: &mut String) {
     if node.children.is_empty() {
-        tsv.push_str(&node.name);
+        push_tsv_field(tsv, &node.name);
         tsv.push('\t');
         fmt_num(node.mass(), tsv);
         tsv.push('\n');

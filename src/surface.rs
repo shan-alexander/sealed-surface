@@ -2,7 +2,7 @@
 
 use crate::appearance::Appearance;
 use crate::error::Error;
-use crate::host::{ClipboardPayload, HostProjection, HostText};
+use crate::host::{push_tsv_field, ClipboardPayload, HostProjection, HostText};
 use crate::layout::{self, HitMap, Pointer, TableGeom, TableMetrics, Viewport};
 use crate::lens::LicenseLens;
 use crate::mode::SurfaceMode;
@@ -448,7 +448,7 @@ impl Surface {
             if i > 0 {
                 tsv.push('\t');
             }
-            tsv.push_str(&col.header);
+            push_tsv_field(&mut tsv, &col.header);
         }
         tsv.push('\n');
         let start = row_start as usize;
@@ -459,7 +459,7 @@ impl Surface {
                     tsv.push('\t');
                 }
                 if let Some(s) = cell.copy_str() {
-                    tsv.push_str(&s);
+                    push_tsv_field(&mut tsv, &s);
                 }
             }
             tsv.push('\n');
