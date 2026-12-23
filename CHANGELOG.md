@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Chart / treemap numbers smaller than `0.005` in magnitude no longer collapse to
+  `0`. `fmt_num` (axis ticks, sample and leaf tooltips, treemap leaf labels,
+  copyable series / treemap TSV, `Frame::viewed`) keeps enough fraction digits
+  for a nonzero value to stay nonzero, and uses scientific notation below
+  `1e-6`. Values that already survived 2-decimal rounding are formatted exactly
+  as before. Trailing-zero trimming now only touches the appended number.
+
 ## [0.4.0] - 2026-09-08
 
 Scatter and squarified treemap on the **same painter**. Still not DRM / not OCR-proof.
