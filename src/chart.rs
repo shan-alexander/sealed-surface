@@ -2,7 +2,7 @@
 
 use crate::appearance::{Appearance, MarkerStyle, TypeScale};
 use crate::error::Error;
-use crate::host::{ClipboardPayload, HostProjection, HostText};
+use crate::host::{push_tsv_field, ClipboardPayload, HostProjection, HostText};
 use crate::layout::{CellBox, HitKind, HitMap, MAX_PIXMAP_AXIS};
 use crate::model::{CellValue, Column, ColumnId, Grid, Row, RowId};
 use crate::raster::Pixmap;
@@ -456,7 +456,7 @@ fn series_host(surface: &Surface, request: &FrameRequest, series: &[Series]) -> 
     let mut tsv = String::from("series\tx\ty\n");
     for s in series {
         for p in &s.points {
-            tsv.push_str(&s.name);
+            push_tsv_field(&mut tsv, &s.name);
             tsv.push('\t');
             fmt_num(p.x, &mut tsv);
             tsv.push('\t');

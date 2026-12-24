@@ -109,9 +109,8 @@ impl LicenseLens {
         let mut rows = Vec::with_capacity(grid.rows.len());
         for (ri, row) in grid.rows.iter().enumerate() {
             let mut cells = Vec::with_capacity(ncols);
-            for ci in 0..ncols {
-                let col_id = grid.columns[ci].id;
-                if self.cell_clear(ri, col_id) {
+            for (ci, col) in grid.columns.iter().enumerate() {
+                if self.cell_clear(ri, col.id) {
                     if let Some(cell) = row.cells.get(ci) {
                         cells.push(cell.clone());
                     } else {
