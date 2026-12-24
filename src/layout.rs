@@ -4,7 +4,7 @@
 //! scrolling does not reflow. Hit boxes exist only for on-screen cells.
 
 use crate::appearance::TypeScale;
-use crate::model::{ColumnId, Grid, RowId};
+use crate::model::{CellValue, ColumnId, Grid, RowId};
 
 /// Hard cap on one pixmap axis. Hosts that need more should tile.
 pub const MAX_PIXMAP_AXIS: u32 = 8192;
@@ -267,35 +267,101 @@ pub(crate) struct TableGeom {
     pub header_h: u32,
 }
 
+/// Column widths in pixels: host override, else widest painted cell or header.
+///
+/// One pass in row order, because each row's cells are contiguous. A cell is
+/// only formatted when it could widen its column, and a column that reached the
+/// scale's maximum width is not looked at again.
 pub(crate) fn measure_col_widths(
     grid: &Grid,
     placeholder: &str,
     override_w: Option<&[u32]>,
     scale: TypeScale,
 ) -> Vec<u32> {
-    let n = grid.columns.len();
-    let mut col_widths = Vec::with_capacity(n);
-    let mut buf = String::with_capacity(32);
     let adv = scale.advance();
     let pad_x = scale.cell_pad_x();
-    for (ci, col) in grid.columns.iter().enumerate() {
-        if let Some(w) = override_w.and_then(|ws| ws.get(ci)).copied() {
-            col_widths.push(w.max(8));
-            continue;
+    let host_width = |ci: usize| override_w.and_then(|ws| ws.get(ci)).copied();
+    // More characters than this cannot change the clamped width.
+    let cap = scale.max_col().saturating_sub(pad_x * 2).div_ceil(adv) as usize;
+
+    let mut max_chars: Vec<usize> = grid
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(ci, col)| match host_width(ci) {
+            Some(_) => cap,
+            None => col.header.chars().count().min(cap),
+        })
+        .collect();
+    let mut open = max_chars.iter().filter(|m| **m < cap).count();
+
+    let placeholder_chars = placeholder.chars().count();
+    let mut buf = String::with_capacity(32);
+    for row in &grid.rows {
+        if open == 0 {
+            break;
         }
-        let mut max_chars = col.header.chars().count();
-        for row in &grid.rows {
-            if let Some(cell) = row.cells.get(ci) {
-                buf.clear();
-                cell.write_paint(&mut buf, placeholder);
-                max_chars = max_chars.max(buf.chars().count());
+        for (cell, widest) in row.cells.iter().zip(&mut max_chars) {
+            if *widest >= cap {
+                continue;
+            }
+            let chars = chars_if_wider(cell, *widest, placeholder_chars, &mut buf);
+            if chars > *widest {
+                *widest = chars.min(cap);
+                open -= usize::from(*widest == cap);
             }
         }
-        let w = ((max_chars as u32).saturating_mul(adv) + pad_x * 2)
-            .clamp(scale.min_col(), scale.max_col());
-        col_widths.push(w);
     }
-    col_widths
+
+    max_chars
+        .iter()
+        .enumerate()
+        .map(|(ci, chars)| match host_width(ci) {
+            Some(w) => w.max(8),
+            None => (*chars as u32 * adv + pad_x * 2).clamp(scale.min_col(), scale.max_col()),
+        })
+        .collect()
+}
+
+/// Painted length of `cell` in characters when it exceeds `widest`. Otherwise
+/// any number up to `widest`, so cells that cannot matter skip formatting.
+///
+/// Must agree with [`CellValue::write_paint`].
+fn chars_if_wider(
+    cell: &CellValue,
+    widest: usize,
+    placeholder_chars: usize,
+    buf: &mut String,
+) -> usize {
+    match cell {
+        CellValue::Empty => 0,
+        CellValue::Redacted => placeholder_chars,
+        // UTF-8 never has more characters than bytes.
+        CellValue::Text(s) if s.len() <= widest => 0,
+        CellValue::Text(s) => s.chars().count(),
+        CellValue::Int(v) => usize::from(*v < 0) + decimal_digits(v.unsigned_abs()),
+        CellValue::Float { value, decimals } => {
+            let magnitude = value.abs();
+            // NaN fails this test too and takes the formatting path.
+            if magnitude < 1e15 {
+                let d = usize::from((*decimals).min(8));
+                // Rounding adds at most one to the integer part (9.996 -> 10.00).
+                let longest = usize::from(value.is_sign_negative())
+                    + decimal_digits(magnitude as u64 + 1)
+                    + if d == 0 { 0 } else { d + 1 };
+                if longest <= widest {
+                    return 0;
+                }
+            }
+            buf.clear();
+            cell.write_paint(buf, "");
+            buf.chars().count()
+        }
+    }
+}
+
+fn decimal_digits(v: u64) -> usize {
+    v.checked_ilog10().map_or(1, |log| log as usize + 1)
 }
 
 pub(crate) fn content_size(n_rows: u32, col_widths: &[u32], scale: TypeScale) -> (u32, u32) {
@@ -457,4 +523,132 @@ fn clip_axis(content_x: u32, span: u32, origin: u32, pixmap: u32) -> Option<(u32
         return None;
     }
     Some((vis_x1 as u32, (vis_x2 - vis_x1) as u32))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Column, Row};
+
+    const SCALES: [TypeScale; 3] = [TypeScale::Compact, TypeScale::Large, TypeScale::XLarge];
+
+    /// The definition: format every cell and take the longest.
+    fn widths_by_formatting(
+        grid: &Grid,
+        placeholder: &str,
+        override_w: Option<&[u32]>,
+        scale: TypeScale,
+    ) -> Vec<u32> {
+        (0..grid.columns.len())
+            .map(|ci| {
+                if let Some(w) = override_w.and_then(|ws| ws.get(ci)) {
+                    return (*w).max(8);
+                }
+                let chars = grid
+                    .rows
+                    .iter()
+                    .map(|r| r.cells[ci].paint_str(placeholder).chars().count())
+                    .chain([grid.columns[ci].header.chars().count()])
+                    .max()
+                    .unwrap_or(0);
+                (chars as u32 * scale.advance() + scale.cell_pad_x() * 2)
+                    .clamp(scale.min_col(), scale.max_col())
+            })
+            .collect()
+    }
+
+    fn edge_cells() -> Vec<CellValue> {
+        let mut cells = vec![
+            CellValue::Empty,
+            CellValue::Redacted,
+            CellValue::text(""),
+            CellValue::text("plain ascii text"),
+            CellValue::text(
+                "\u{e9}\u{e8}\u{4ef7}\u{683c}\u{1f600}\u{e9}\u{e8}\u{4ef7}\u{683c}\u{1f600}",
+            ),
+            CellValue::text("x".repeat(39)),
+            CellValue::text("x".repeat(500)),
+            CellValue::int(i64::MIN),
+            CellValue::int(i64::MAX),
+        ];
+        let mut power = 1i64;
+        for _ in 0..18 {
+            for v in [power - 1, power, power + 1] {
+                cells.push(CellValue::int(v));
+                cells.push(CellValue::int(-v));
+            }
+            power *= 10;
+        }
+        let mut floats = vec![0.0, f64::NAN, f64::INFINITY, f64::MIN_POSITIVE, f64::MAX];
+        for exp in 0..18 {
+            let p = 10f64.powi(exp);
+            floats.extend([p, p - 0.5, p - 0.05, p - 0.005, p - 0.004, p + 0.5]);
+            floats.push(1.0 / p);
+        }
+        for v in floats {
+            for decimals in [0, 1, 2, 8, 200] {
+                cells.push(CellValue::float(v, decimals));
+                cells.push(CellValue::float(-v, decimals));
+            }
+        }
+        cells
+    }
+
+    #[test]
+    fn painted_length_is_exact_whenever_it_would_widen_the_column() {
+        let mut buf = String::new();
+        for cell in edge_cells() {
+            let painted = cell.paint_str("....").chars().count();
+            for widest in 0..48 {
+                let got = chars_if_wider(&cell, widest, 4, &mut buf);
+                if painted > widest {
+                    assert_eq!(got, painted, "{cell:?} against {widest}");
+                } else {
+                    assert!(got <= widest, "{cell:?} against {widest}: {got}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn widths_match_formatting_every_cell() {
+        let cells = edge_cells();
+        let n = cells.len();
+        // Every cell leads once, so each one meets both narrow and wide columns.
+        for start in 0..n {
+            let rows = (0..3)
+                .map(|ri| {
+                    let at = |k: usize| cells[(start + ri * 7 + k * 31) % n].clone();
+                    Row::new(ri as u32, vec![at(0), at(1), at(2)])
+                })
+                .collect();
+            let columns = vec![
+                Column::new(0, "id"),
+                Column::new(1, "a header longer than most values"),
+                Column::new(2, ""),
+            ];
+            let grid = Grid::try_new(columns, rows).unwrap();
+            for scale in SCALES {
+                for host in [None, Some(&[3u32][..]), Some(&[90, 500, 0, 7][..])] {
+                    assert_eq!(
+                        measure_col_widths(&grid, "....", host, scale),
+                        widths_by_formatting(&grid, "....", host, scale),
+                        "start {start}, {scale:?}, {host:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_rows_measures_headers() {
+        let grid =
+            Grid::try_new(vec![Column::new(0, "a header with no rows below")], vec![]).unwrap();
+        for scale in SCALES {
+            assert_eq!(
+                measure_col_widths(&grid, "....", None, scale),
+                widths_by_formatting(&grid, "....", None, scale)
+            );
+        }
+    }
 }

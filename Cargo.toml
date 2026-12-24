@@ -16,6 +16,7 @@ include = [
     "src/**/*",
     "tests/**/*",
     "examples/**/*",
+    "benches/**/*",
     "README.md",
     "CHANGELOG.md",
     "ROADMAP.md",
@@ -31,6 +32,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 [lib]
 name = "sealed_surface"
 path = "src/lib.rs"
+
+[[bench]]
+name = "table"
+harness = false
 
 [dependencies]
 # Zero required dependencies. Optional backends (web, wgpu) must be additive
