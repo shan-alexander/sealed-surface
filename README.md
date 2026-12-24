@@ -280,6 +280,10 @@ An HTML table stores `'4'`, `'9'`, `'.'`. A sealed surface stores **which
 pixels of a 5×7 font are on**. The atlas lives in `src/font.rs`. `Pixmap` is
 RGB bytes. There is no text layer.
 
+The font covers ASCII, Western European letters and punctuation (Windows-1252),
+`₹`, `−`, `≤ ≥ ≠ ≈` and `▲ ▼ ↑ ↓ ← →`. Any other character, including a combining
+accent, paints as a hollow box, so normalize text to NFC first.
+
 ### 3 — Encode a PNG, not a document
 
 The encoder is **in-crate** (no `png` / `image` crate). The host serves
