@@ -242,11 +242,12 @@ fn render_plot(
     let mut boxes = Vec::new();
 
     let grid_line = theme.grid;
+    let y_labels = TickLabels::for_ticks(&yticks);
     for (i, t) in yticks.iter().enumerate() {
         let py = map_y(*t, ymin, ymax, plot_y0, plot_h);
         pm.hline(plot_x0, py, plot_w, grid_line);
         buf.clear();
-        fmt_num(*t, &mut buf);
+        y_labels.write(*t, &mut buf);
         let tw = crate::font::measure(&buf, scale).saturating_add(4);
         let tx = plot_x0.saturating_sub(tw.min(plot_x0));
         pm.text_scaled(
@@ -270,11 +271,12 @@ fn render_plot(
             kind: HitKind::TickY,
         });
     }
+    let x_labels = TickLabels::for_ticks(&xticks);
     for (i, t) in xticks.iter().enumerate() {
         let px = map_x(*t, xmin, xmax, plot_x0, plot_w);
         pm.vline(px, plot_y0, plot_h, grid_line);
         buf.clear();
-        fmt_num(*t, &mut buf);
+        x_labels.write(*t, &mut buf);
         let tw = crate::font::measure(&buf, scale).saturating_add(2);
         let ty = plot_y0.saturating_add(plot_h).saturating_add(4);
         pm.text_scaled(px.saturating_sub(tw / 2), ty, &buf, theme.text, tw, scale);
@@ -722,6 +724,75 @@ pub(crate) fn fmt_num(v: f64, out: &mut String) {
     trim_fraction_zeros(out, start);
 }
 
+/// How to write the tick labels of one axis.
+///
+/// The precision comes from the tick *step*, not from each value, so every
+/// label on an axis is written to the same accuracy and neighbouring ticks stay
+/// distinguishable: `1.102, 1.104` instead of `1.1, 1.1`.
+#[derive(Debug, Clone, Copy)]
+struct TickLabels {
+    step: f64,
+    decimals: usize,
+    scientific: bool,
+}
+
+impl TickLabels {
+    /// `ticks` must be evenly spaced and ascending, as `nice_axis` and
+    /// `axis_ticks` return them.
+    fn for_ticks(ticks: &[f64]) -> Self {
+        let (first, last) = match (ticks.first(), ticks.last()) {
+            (Some(a), Some(b)) => (*a, *b),
+            _ => (0.0, 0.0),
+        };
+        let step = (last - first) / ticks.len().saturating_sub(1).max(1) as f64;
+        let decimals = if step > 0.0 && step.is_finite() {
+            // Two significant digits of the step; trailing zeros are trimmed.
+            ((-step.log10()).floor().max(0.0) as usize).saturating_add(2)
+        } else {
+            2
+        };
+        Self {
+            step,
+            decimals,
+            scientific: first.abs().max(last.abs()) < SCIENTIFIC_BELOW,
+        }
+    }
+
+    /// Append the label for `tick`.
+    fn write(self, tick: f64, out: &mut String) {
+        use std::fmt::Write as _;
+        // Ticks are built by repeated addition, so the one at zero can come out
+        // as something like `2.8e-17`.
+        if tick.abs() < self.step * 1e-6 {
+            out.push('0');
+            return;
+        }
+        if self.scientific {
+            // Round the mantissa where the step's own digits end.
+            let above_step = (tick.abs() / self.step).log10().ceil().max(0.0) as usize;
+            let start = out.len();
+            let _ = write!(out, "{tick:.*e}", above_step.saturating_add(1));
+            if let Some(e) = out[start..].find('e').map(|i| start + i) {
+                let kept = out[start..e]
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .len();
+                out.replace_range(start + kept..e, "");
+            }
+            return;
+        }
+        // A tick far smaller than the step could round to "0" here (only without
+        // `nice_ticks`), so it keeps its own digits.
+        if self.decimals <= 2 || tick.abs() < self.step * 0.05 {
+            fmt_num(tick, out);
+            return;
+        }
+        let start = out.len();
+        let _ = write!(out, "{tick:.*}", self.decimals);
+        trim_fraction_zeros(out, start);
+    }
+}
+
 /// Strip trailing fraction zeros (and a bare trailing `.`) from the number
 /// appended at `start`. Whole numbers without a `.` are left alone.
 fn trim_fraction_zeros(out: &mut String, start: usize) {
@@ -785,6 +856,104 @@ mod tests {
             let got = fmt(v);
             assert_eq!(got, want, "{v:?}");
             assert_ne!(got.parse::<f64>().unwrap_or(0.0), 0.0, "{v:?} -> {got:?}");
+        }
+    }
+
+    fn nice_labels(min: f64, max: f64) -> Vec<String> {
+        labels(&nice_axis(min, max, 5).2)
+    }
+
+    fn labels(ticks: &[f64]) -> Vec<String> {
+        let format = TickLabels::for_ticks(ticks);
+        ticks
+            .iter()
+            .map(|t| {
+                let mut s = String::new();
+                format.write(*t, &mut s);
+                s
+            })
+            .collect()
+    }
+
+    #[test]
+    fn tick_labels_follow_the_step_on_a_narrow_axis() {
+        assert_eq!(
+            nice_labels(1.1012, 1.1078),
+            ["1.1", "1.102", "1.104", "1.106", "1.108"]
+        );
+        assert_eq!(
+            nice_labels(0.001, 0.005),
+            ["0.001", "0.002", "0.003", "0.004", "0.005"]
+        );
+        assert_eq!(
+            nice_labels(-0.012, 0.006),
+            ["-0.015", "-0.01", "-0.005", "0", "0.005", "0.01"]
+        );
+    }
+
+    #[test]
+    fn tick_at_zero_is_labelled_zero() {
+        // -0.6 + 0.2 + 0.2 + 0.2 is not exactly zero in f64.
+        for (min, max) in [(-0.6, 0.2), (-0.3, 0.1), (-0.7, 0.7), (-0.06, 0.02)] {
+            let got = nice_labels(min, max);
+            assert!(got.iter().any(|l| l == "0"), "{min}..{max}: {got:?}");
+            assert!(got.iter().all(|l| l.len() <= 5), "{min}..{max}: {got:?}");
+        }
+        assert_eq!(labels(&[-0.0, 1.0, 2.0]), ["0", "1", "2"]);
+    }
+
+    #[test]
+    fn tick_labels_on_a_tiny_axis_stay_scientific_and_short() {
+        assert_eq!(
+            nice_labels(0.0, 8e-8),
+            ["0", "2e-8", "4e-8", "6e-8", "8e-8"]
+        );
+        assert_eq!(
+            nice_labels(1e-7, 1.2e-7),
+            ["1e-7", "1.05e-7", "1.1e-7", "1.15e-7", "1.2e-7"]
+        );
+    }
+
+    #[test]
+    fn ordinary_tick_labels_are_unchanged() {
+        assert_eq!(nice_labels(3.0, 58.0), ["0", "20", "40", "60"]);
+        assert_eq!(
+            nice_labels(0.0, 1.0),
+            ["0", "0.2", "0.4", "0.6", "0.8", "1"]
+        );
+        assert_eq!(
+            nice_labels(12.31, 12.38),
+            ["12.3", "12.32", "12.34", "12.36", "12.38"]
+        );
+        // Uneven steps from `nice_ticks: false` keep the two-decimal style.
+        assert_eq!(labels(&axis_ticks(0.0, 1.0, 4)), ["0", "0.33", "0.67", "1"]);
+        // A small nonzero first tick must not read as zero.
+        assert_eq!(labels(&axis_ticks(0.003, 1.0, 2)), ["0.003", "1"]);
+        assert_eq!(
+            labels(&axis_ticks(0.00004, 0.00204, 2)),
+            ["0.00004", "0.002"]
+        );
+    }
+
+    #[test]
+    fn nice_tick_labels_are_distinct_and_accurate() {
+        for base in [0.0, -1.0, 1.1, 99.99, 1234.5] {
+            for exp in -7..4 {
+                for mantissa in [1.0, 1.7, 2.3, 4.2, 6.6, 9.1] {
+                    let span = mantissa * 10f64.powi(exp);
+                    let ticks = nice_axis(base, base + span, 5).2;
+                    let step = ticks[1] - ticks[0];
+                    let got = labels(&ticks);
+                    for (i, (tick, label)) in ticks.iter().zip(&got).enumerate() {
+                        let read: f64 = label.parse().expect("label is a number");
+                        assert!(
+                            (read - tick).abs() < step * 0.01,
+                            "{base}+{span}: tick {tick:?} labelled {label:?}"
+                        );
+                        assert!(!got[..i].contains(label), "{base}+{span}: {got:?}");
+                    }
+                }
+            }
         }
     }
 
