@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for a nonzero value to stay nonzero, and uses scientific notation below
   `1e-6`. Values that already survived 2-decimal rounding are formatted exactly
   as before. Trailing-zero trimming now only touches the appended number.
+- Axis tick labels take their precision from the tick step, so a narrow axis reads
+  `1.102, 1.104, 1.106` instead of repeating `1.1`. The tick at zero is always
+  `0`; rounding error could paint it as `-5.551115123125783e-17`.
 
 ## [0.4.0] - 2026-09-08
 
