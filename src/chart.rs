@@ -13,6 +13,34 @@ use crate::surface::{Frame, FrameRequest, Surface};
 pub struct SeriesId(pub u32);
 
 /// One sample. `x` is the independent axis (time or category index).
+///
+/// A NaN or infinite `x` or `y` marks a **missing** sample: the line breaks
+/// there, scatter paints no marker, and the axes ignore it. It gets no hit box
+/// or tooltip, but still counts as an index, so the `row_index` of later hits
+/// and the lens's leading-sample limit do not shift.
+///
+/// ```
+/// use sealed_surface::{
+///     FrameRequest, LicenseLens, Series, SeriesLayout, SeriesPoint, Surface, SurfaceMode,
+///     Viewport,
+/// };
+///
+/// let layout = SeriesLayout::try_new(vec![Series::new(
+///     0,
+///     "px",
+///     vec![
+///         SeriesPoint::new(0.0, 12.5),
+///         SeriesPoint::new(1.0, 13.0),
+///         SeriesPoint::new(2.0, f64::NAN), // no reading: a gap, not a value
+///         SeriesPoint::new(3.0, 12.0),
+///         SeriesPoint::new(4.0, 14.5),
+///     ],
+/// )])?;
+/// let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
+/// let frame = surface.render_series(&layout, &FrameRequest::full(Viewport::window(320, 180)))?;
+/// assert!(frame.host.audit_text().is_empty());
+/// # Ok::<(), sealed_surface::Error>(())
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SeriesPoint {
     /// Independent axis.
@@ -26,6 +54,11 @@ impl SeriesPoint {
     #[must_use]
     pub const fn new(x: f64, y: f64) -> Self {
         Self { x, y }
+    }
+
+    /// False for a missing sample (NaN or infinite coordinate).
+    fn is_present(self) -> bool {
+        self.x.is_finite() && self.y.is_finite()
     }
 }
 
@@ -262,8 +295,17 @@ fn render_plot(
     let baseline_y = plot_y0.saturating_add(plot_h.saturating_sub(1));
     for (si, series) in viewed_series.iter().enumerate() {
         let color = style.series[si % style.series.len()];
+        let last_present = series.points.iter().rposition(|p| p.is_present());
         let mut prev: Option<(u32, u32)> = None;
         for (pi, pt) in series.points.iter().enumerate() {
+            if !pt.is_present() {
+                prev = None;
+                continue;
+            }
+            // A sample with a gap on both sides has no segment to show it.
+            let isolated = prev.is_none()
+                && series.points.len() > 1
+                && !series.points.get(pi + 1).is_some_and(|p| p.is_present());
             let px = map_x(pt.x, xmin, xmax, plot_x0, plot_w);
             let py = map_y(pt.y, ymin, ymax, plot_y0, plot_h);
             if kind == PlotKind::Line {
@@ -306,10 +348,10 @@ fn render_plot(
                 header: false,
                 kind: HitKind::Sample,
             });
-            if kind == PlotKind::Scatter {
+            if kind == PlotKind::Scatter || isolated {
                 let r = 2u32.max(scale.pixel());
                 paint_marker(&mut pm, px, py, color, r);
-            } else if matches!(style.markers, MarkerStyle::Last) && pi + 1 == series.points.len() {
+            } else if matches!(style.markers, MarkerStyle::Last) && last_present == Some(pi) {
                 pm.fill_rect(px.saturating_sub(2), py.saturating_sub(2), 5, 5, color);
             }
         }
@@ -333,6 +375,9 @@ fn render_plot(
         if p.x >= plot_x0 && p.y >= plot_y0 && p.x < plot_x0 + plot_w && p.y < plot_y0 + plot_h {
             for (si, series) in viewed_series.iter().enumerate() {
                 for (pi, pt) in series.points.iter().enumerate() {
+                    if !pt.is_present() {
+                        continue;
+                    }
                     let px = map_x(pt.x, xmin, xmax, plot_x0, plot_w);
                     let py = map_y(pt.y, ymin, ymax, plot_y0, plot_h);
                     let dx = i64::from(p.x) - i64::from(px);
@@ -514,7 +559,7 @@ fn bounds(series: &[Series]) -> (f64, f64, f64, f64) {
     let mut ymin = f64::INFINITY;
     let mut ymax = f64::NEG_INFINITY;
     for s in series {
-        for p in &s.points {
+        for p in s.points.iter().filter(|p| p.is_present()) {
             xmin = xmin.min(p.x);
             xmax = xmax.max(p.x);
             ymin = ymin.min(p.y);
