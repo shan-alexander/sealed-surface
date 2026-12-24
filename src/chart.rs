@@ -644,13 +644,112 @@ fn paint_marker(pm: &mut Pixmap, px: u32, py: u32, color: crate::theme::Rgb, r: 
     pm.fill_rect(px.saturating_sub(r), py.saturating_sub(r), d, d, color);
 }
 
+/// Largest magnitude (exclusive) that `"{:.2}"` can round to zero.
+const TWO_DECIMAL_ZERO_LIMIT: f64 = 0.005;
+/// Below this magnitude, fixed notation needs more than
+/// [`MAX_SMALL_DECIMALS`] places, so scientific notation is used instead.
+const SCIENTIFIC_BELOW: f64 = 1e-6;
+/// Most fraction digits used for small values in fixed notation.
+const MAX_SMALL_DECIMALS: usize = 8;
+
+/// Format a chart / treemap number for glyph painting and copyable TSV.
+///
+/// Two decimals with trailing zeros trimmed, except that a nonzero value that
+/// would round to `0` keeps enough fraction digits to stay nonzero (at most
+/// eight), and magnitudes below `1e-6` use scientific notation (`2.5e-7`).
 pub(crate) fn fmt_num(v: f64, out: &mut String) {
     use std::fmt::Write as _;
+    let start = out.len();
+    let a = v.abs();
+    if v.is_finite() && v != 0.0 && a < TWO_DECIMAL_ZERO_LIMIT {
+        if a < SCIENTIFIC_BELOW {
+            let _ = write!(out, "{v:e}");
+        } else {
+            // Enough digits for two significant digits; a >= 1e-6 keeps this <= 8.
+            let leading_zeros = (-a.log10()).floor().max(0.0) as usize;
+            let decimals = leading_zeros.saturating_add(2).min(MAX_SMALL_DECIMALS);
+            let _ = write!(out, "{v:.decimals$}");
+            trim_fraction_zeros(out, start);
+        }
+        return;
+    }
     let _ = write!(out, "{v:.2}");
-    while out.contains('.') && out.ends_with('0') {
+    trim_fraction_zeros(out, start);
+}
+
+/// Strip trailing fraction zeros (and a bare trailing `.`) from the number
+/// appended at `start`. Whole numbers without a `.` are left alone.
+fn trim_fraction_zeros(out: &mut String, start: usize) {
+    if !out[start..].contains('.') {
+        return;
+    }
+    while out.len() > start && out.ends_with('0') {
         out.pop();
     }
-    if out.ends_with('.') {
+    if out.len() > start && out.ends_with('.') {
         out.pop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fmt(v: f64) -> String {
+        let mut s = String::new();
+        fmt_num(v, &mut s);
+        s
+    }
+
+    #[test]
+    fn fmt_num_keeps_two_decimal_style_for_ordinary_values() {
+        for (v, want) in [
+            (0.0, "0"),
+            (-0.0, "-0"),
+            (1.0, "1"),
+            (49.0, "49"),
+            (12.37, "12.37"),
+            (0.5, "0.5"),
+            (0.25, "0.25"),
+            (0.125, "0.12"),
+            (0.01, "0.01"),
+            (0.005, "0.01"),
+            (-2.5, "-2.5"),
+            (1234.5678, "1234.57"),
+        ] {
+            assert_eq!(fmt(v), want, "{v:?}");
+        }
+        assert_eq!(fmt(f64::NAN), "NaN");
+        assert_eq!(fmt(f64::INFINITY), "inf");
+    }
+
+    #[test]
+    fn fmt_num_never_rounds_nonzero_small_values_to_zero() {
+        for (v, want) in [
+            (0.0049, "0.0049"),
+            (0.004, "0.004"),
+            (0.0012, "0.0012"),
+            (-0.002, "-0.002"),
+            (0.00025, "0.00025"),
+            (0.000012, "0.000012"),
+            (1e-6, "0.000001"),
+            (2.5e-7, "2.5e-7"),
+            (-1.5e-10, "-1.5e-10"),
+            (5e-324, "5e-324"),
+        ] {
+            let got = fmt(v);
+            assert_eq!(got, want, "{v:?}");
+            assert_ne!(got.parse::<f64>().unwrap_or(0.0), 0.0, "{v:?} -> {got:?}");
+        }
+    }
+
+    #[test]
+    fn fmt_num_appends_without_touching_prefix() {
+        let mut s = String::from("rate.v0: ");
+        fmt_num(3.5, &mut s);
+        assert_eq!(s, "rate.v0: 3.5");
+        let mut s = String::from("10");
+        fmt_num(20.0, &mut s);
+        assert_eq!(s, "1020");
     }
 }
