@@ -194,13 +194,7 @@ impl Surface {
     /// Content size and column widths after the lens, without painting.
     #[must_use]
     pub fn metrics(&self, grid: &Grid) -> TableMetrics {
-        let viewed = self.lens.apply(grid);
-        layout::metrics(
-            &viewed,
-            self.lens.style.glyph_str(),
-            None,
-            self.appearance.type_scale,
-        )
+        layout::metrics(grid, &self.lens, None, self.appearance.type_scale)
     }
 
     /// Apply lens, paint the **visible window**, encode PNG, build host projection.

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `Surface::metrics` measures columns through the lens without copying the grid
+  first. Same result, no per-cell allocation.
+
 ### Fixed
 - Chart / treemap numbers smaller than `0.005` in magnitude no longer collapse to
   `0`. `fmt_num` (axis ticks, sample and leaf tooltips, treemap leaf labels,
