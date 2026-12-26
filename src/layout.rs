@@ -141,6 +141,12 @@ impl CellBox {
             && y < self.y.saturating_add(self.h)
     }
 
+    fn center_distance_sq(self, x: u32, y: u32) -> i64 {
+        let dx = i64::from(x) - i64::from(self.x) - i64::from(self.w / 2);
+        let dy = i64::from(y) - i64::from(self.y) - i64::from(self.h / 2);
+        dx * dx + dy * dy
+    }
+
     pub(crate) fn hit(self) -> Hit {
         Hit {
             row: self.row,
@@ -160,12 +166,21 @@ pub struct HitMap {
 
 impl HitMap {
     /// Hit at pixmap pixel, last-drawn wins (cells over empty chrome).
+    ///
+    /// Boxes of close chart samples overlap, so within any [`HitKind::Sample`] box
+    /// the sample nearest to the pixel wins: the one the crosshair and tooltip
+    /// show for a pointer there.
     #[must_use]
     pub fn at(&self, x: u32, y: u32) -> Option<Hit> {
+        let top = self.boxes.iter().rev().find(|b| b.contains(x, y))?;
+        if top.kind != HitKind::Sample {
+            return Some(top.hit());
+        }
+        // The first of equally near samples, as in the chart's own search.
         self.boxes
             .iter()
-            .rev()
-            .find(|b| b.contains(x, y))
+            .filter(|b| b.kind == HitKind::Sample)
+            .min_by_key(|b| b.center_distance_sq(x, y))
             .map(|b| b.hit())
     }
 
