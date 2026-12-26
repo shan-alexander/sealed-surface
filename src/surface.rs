@@ -7,7 +7,7 @@ use crate::layout::{self, HitMap, Pointer, TableGeom, TableMetrics, Viewport};
 use crate::lens::LicenseLens;
 use crate::mode::SurfaceMode;
 use crate::model::{CellValue, Grid};
-use crate::raster::Pixmap;
+use crate::raster::{Clip, Pixmap};
 use crate::theme::Theme;
 
 /// Inputs for one frame.
@@ -281,23 +281,52 @@ impl Surface {
         let theme = self.appearance.theme;
         let scale = self.appearance.type_scale;
         let inset = scale.pixel().saturating_mul(2).max(2);
+        // Boxes are cut to the window, so text is placed from the whole cell:
+        // it scrolls with the cell instead of sticking to the window edge.
+        let mut left = i64::from(geom.pad) - i64::from(geom.origin_x);
+        let cell_left: Vec<i64> = geom
+            .col_widths
+            .iter()
+            .map(|w| {
+                let x = left;
+                left += i64::from(*w);
+                x
+            })
+            .collect();
+        let body_top = i64::from(geom.pad + geom.header_h) - i64::from(geom.origin_y);
         for b in &geom.boxes {
+            let ci = b.col_index as usize;
+            let (Some(x), Some(w)) = (cell_left.get(ci), geom.col_widths.get(ci)) else {
+                continue;
+            };
+            let text_x = x + i64::from(inset);
+            let text_w = w.saturating_sub(inset * 2);
+            let clip = Clip {
+                x: b.x,
+                y: b.y,
+                w: b.w,
+                h: b.h,
+            };
             if b.header {
                 let Some(col) = grid.columns.get(b.col_index as usize) else {
                     continue;
                 };
                 pm.fill_rect(b.x, b.y, b.w, b.h, theme.header);
-                pm.text_scaled(
-                    b.x.saturating_add(inset),
-                    b.y.saturating_add(scale.pixel().saturating_mul(3)),
+                let text_y = i64::from(b.y) + i64::from(scale.pixel() * 3);
+                pm.text_clipped(
+                    (text_x, text_y),
+                    clip,
                     &col.header,
                     theme.accent,
-                    b.w.saturating_sub(inset * 2),
+                    text_w,
                     scale,
                 );
                 continue;
             }
-            let Some(row) = b.row_index.and_then(|ri| grid.rows.get(ri as usize)) else {
+            let Some(ri) = b.row_index else {
+                continue;
+            };
+            let Some(row) = grid.rows.get(ri as usize) else {
                 continue;
             };
             let Some(cell) = row.cells.get(b.col_index as usize) else {
@@ -322,14 +351,9 @@ impl Surface {
                 cell.write_paint(&mut buf, placeholder);
                 theme.text
             };
-            pm.text_scaled(
-                b.x.saturating_add(inset),
-                b.y.saturating_add(scale.pixel().saturating_mul(2)),
-                &buf,
-                color,
-                b.w.saturating_sub(inset * 2),
-                scale,
-            );
+            let text_y =
+                body_top + i64::from(ri) * i64::from(geom.row_h) + i64::from(scale.pixel() * 2);
+            pm.text_clipped((text_x, text_y), clip, &buf, color, text_w, scale);
         }
 
         self.paint_gridlines(pm, geom);
@@ -496,5 +520,74 @@ impl Default for Surface {
             SurfaceMode::Sealed,
             LicenseLens::from_tier(crate::AccessTier::Public),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::appearance::TypeScale;
+    use crate::model::{Column, Row};
+    use crate::LicenseLens;
+
+    fn paint(surface: &Surface, grid: &Grid, viewport: Viewport) -> (Pixmap, TableGeom) {
+        let scale = surface.appearance.type_scale;
+        let geom = layout::layout_visible(grid, "....", viewport, None, scale);
+        let theme = surface.appearance.theme;
+        let mut pm = Pixmap::new(geom.pixmap_w, geom.pixmap_h, theme.background).unwrap();
+        surface.paint_table(&mut pm, grid, &geom, "....", None);
+        (pm, geom)
+    }
+
+    /// Scrolling moves the picture: every pixel of a scrolled window is the
+    /// pixel that lies `origin` further into the unscrolled table.
+    #[test]
+    fn a_scrolled_window_is_a_crop_of_the_whole_table() {
+        let columns = vec![
+            Column::new(0, "account"),
+            Column::new(1, "balance"),
+            Column::new(2, "state"),
+        ];
+        let rows = (0..9u32)
+            .map(|i| {
+                let last = if i % 2 == 0 {
+                    CellValue::Redacted
+                } else {
+                    CellValue::text("open")
+                };
+                Row::new(
+                    i,
+                    vec![
+                        CellValue::text(format!("ACC-{i}")),
+                        CellValue::int(1_234_567 + i64::from(i) * 1_111),
+                        last,
+                    ],
+                )
+            })
+            .collect();
+        let grid = Grid::try_new(columns, rows).unwrap();
+
+        for scale in [TypeScale::Compact, TypeScale::Large, TypeScale::XLarge] {
+            let mut surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
+            surface.set_type_scale(scale);
+            let (whole, full) = paint(&surface, &grid, Viewport::window(2000, 2000));
+            let body_top = full.pad + full.header_h;
+            for (ox, oy) in [(0, 5), (9, 0), (31, 0), (70, 23), (101, 40)] {
+                let view = Viewport::window(83, 97).scrolled(ox, oy);
+                let (window, _) = paint(&surface, &grid, view);
+                // The bottom row of pixels closes the frame, so it is not a crop.
+                for y in 0..window.height() - 1 {
+                    // The header is sticky; only the body moves vertically.
+                    let from_y = if y <= body_top { y } else { y + oy };
+                    for x in 0..window.width() {
+                        assert_eq!(
+                            window.get(x, y),
+                            whole.get(x + ox, from_y),
+                            "{scale:?}, origin ({ox}, {oy}), pixel ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
