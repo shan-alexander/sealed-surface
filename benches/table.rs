@@ -76,6 +76,9 @@ fn main() {
         let hover = FrameRequest::full(window).pointer(Pointer { x: 40, y: 60 });
 
         time("metrics", n, || open.metrics(black_box(&grid)));
+        time("metrics, public lens", n, || {
+            public.metrics(black_box(&grid))
+        });
         time("render", n, || open.render(black_box(&grid), &measured));
         time("render, hover", n, || open.render(black_box(&grid), &hover));
         time("render, host widths", n, || {

@@ -4,6 +4,7 @@
 //! scrolling does not reflow. Hit boxes exist only for on-screen cells.
 
 use crate::appearance::TypeScale;
+use crate::lens::LicenseLens;
 use crate::model::{CellValue, ColumnId, Grid, RowId};
 
 /// Hard cap on one pixmap axis. Hosts that need more should tile.
@@ -269,11 +270,17 @@ pub(crate) struct TableGeom {
 
 /// Column widths in pixels: host override, else widest painted cell or header.
 ///
+/// Measures what `lens` lets through, as if `grid` had been through
+/// [`LicenseLens::apply`] first, without building that grid. The content of a
+/// redacted cell is never read, so it cannot affect a width. A grid that was
+/// already viewed takes [`LicenseLens::open`].
+///
 /// One pass in row order, because each row's cells are contiguous. A cell is
 /// only formatted when it could widen its column, and a column that reached the
 /// scale's maximum width is not looked at again.
 pub(crate) fn measure_col_widths(
     grid: &Grid,
+    lens: &LicenseLens,
     placeholder: &str,
     override_w: Option<&[u32]>,
     scale: TypeScale,
@@ -293,18 +300,36 @@ pub(crate) fn measure_col_widths(
             None => col.header.chars().count().min(cap),
         })
         .collect();
-    let mut open = max_chars.iter().filter(|m| **m < cap).count();
 
     let placeholder_chars = placeholder.chars().count();
+    let (clear, redacted) = grid
+        .rows
+        .split_at(lens.sample_clear_rows.min(grid.rows.len()));
+    if !redacted.is_empty() {
+        for widest in &mut max_chars {
+            *widest = (*widest).max(placeholder_chars.min(cap));
+        }
+    }
+    let mut open = max_chars.iter().filter(|m| **m < cap).count();
+
+    let allowed: Vec<bool> = grid
+        .columns
+        .iter()
+        .map(|col| lens.column_allowed(col.id))
+        .collect();
     let mut buf = String::with_capacity(32);
-    for row in &grid.rows {
+    for row in clear {
         if open == 0 {
             break;
         }
-        for (cell, widest) in row.cells.iter().zip(&mut max_chars) {
+        for (ci, (widest, allowed)) in max_chars.iter_mut().zip(&allowed).enumerate() {
             if *widest >= cap {
                 continue;
             }
+            let cell = match row.cells.get(ci) {
+                Some(cell) if *allowed => cell,
+                _ => &CellValue::Redacted,
+            };
             let chars = chars_if_wider(cell, *widest, placeholder_chars, &mut buf);
             if chars > *widest {
                 *widest = chars.min(cap);
@@ -382,11 +407,11 @@ pub(crate) fn content_size(n_rows: u32, col_widths: &[u32], scale: TypeScale) ->
 
 pub(crate) fn metrics(
     grid: &Grid,
-    placeholder: &str,
+    lens: &LicenseLens,
     override_w: Option<&[u32]>,
     scale: TypeScale,
 ) -> TableMetrics {
-    let col_widths = measure_col_widths(grid, placeholder, override_w, scale);
+    let col_widths = measure_col_widths(grid, lens, lens.style.glyph_str(), override_w, scale);
     let n_rows = grid.rows.len() as u32;
     let (content_width, content_height) = content_size(n_rows, &col_widths, scale);
     TableMetrics {
@@ -411,7 +436,8 @@ pub(crate) fn layout_visible(
     let pad = scale.pad();
     let row_h = scale.row_height();
     let header_h = scale.header_height();
-    let col_widths = measure_col_widths(grid, placeholder, override_w, scale);
+    let open = LicenseLens::open();
+    let col_widths = measure_col_widths(grid, &open, placeholder, override_w, scale);
     let n_rows = grid.rows.len() as u32;
     let (content_width, content_height) = content_size(n_rows, &col_widths, scale);
 
@@ -528,6 +554,7 @@ fn clip_axis(content_x: u32, span: u32, origin: u32, pixmap: u32) -> Option<(u32
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lens::RedactionStyle;
     use crate::model::{Column, Row};
 
     const SCALES: [TypeScale; 3] = [TypeScale::Compact, TypeScale::Large, TypeScale::XLarge];
@@ -631,10 +658,68 @@ mod tests {
             for scale in SCALES {
                 for host in [None, Some(&[3u32][..]), Some(&[90, 500, 0, 7][..])] {
                     assert_eq!(
-                        measure_col_widths(&grid, "....", host, scale),
+                        measure_col_widths(&grid, &LicenseLens::open(), "....", host, scale),
                         widths_by_formatting(&grid, "....", host, scale),
                         "start {start}, {scale:?}, {host:?}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn measuring_through_a_lens_matches_measuring_the_viewed_grid() {
+        let cells = edge_cells();
+        let n = cells.len();
+        let columns = || {
+            vec![
+                Column::new(7, "id"),
+                Column::new(8, "a header longer than most values"),
+                Column::new(9, ""),
+            ]
+        };
+        let mut grids = vec![Grid::try_new(columns(), vec![]).unwrap()];
+        for start in 0..n {
+            let rows = (0..4)
+                .map(|ri| {
+                    let at = |k: usize| cells[(start + ri * 7 + k * 31) % n].clone();
+                    Row::new(ri as u32, vec![at(0), at(1), at(2)])
+                })
+                .collect();
+            grids.push(Grid::try_new(columns(), rows).unwrap());
+        }
+        // Public fields let a host skip `try_new` and its row length check.
+        let mut ragged = grids[1].clone();
+        ragged.rows[0].cells.truncate(1);
+        ragged.rows[1].cells.push(CellValue::text("x".repeat(39)));
+        grids.push(ragged);
+
+        let mut lenses = Vec::new();
+        for clear in [0, 1, 2, 4, usize::MAX] {
+            for ids in [None, Some(vec![]), Some(vec![9, 7]), Some(vec![8, 1])] {
+                for style in [RedactionStyle::Dots, RedactionStyle::Lock] {
+                    let mut lens = LicenseLens::open().with_style(style);
+                    lens.sample_clear_rows = clear;
+                    lens.allowed_columns =
+                        ids.clone().map(|v| v.into_iter().map(ColumnId).collect());
+                    lenses.push(lens);
+                }
+            }
+        }
+        for grid in &grids {
+            for lens in &lenses {
+                let viewed = lens.apply(grid);
+                for scale in SCALES {
+                    for host in [None, Some(&[90, 500][..])] {
+                        // A placeholder longer than most cells shows where it counts.
+                        for placeholder in [lens.style.glyph_str(), "a long placeholder"] {
+                            assert_eq!(
+                                measure_col_widths(grid, lens, placeholder, host, scale),
+                                widths_by_formatting(&viewed, placeholder, host, scale),
+                                "{lens:?}, {scale:?}, {host:?}"
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -646,7 +731,7 @@ mod tests {
             Grid::try_new(vec![Column::new(0, "a header with no rows below")], vec![]).unwrap();
         for scale in SCALES {
             assert_eq!(
-                measure_col_widths(&grid, "....", None, scale),
+                measure_col_widths(&grid, &LicenseLens::open(), "....", None, scale),
                 widths_by_formatting(&grid, "....", None, scale)
             );
         }

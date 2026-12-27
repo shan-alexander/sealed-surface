@@ -90,7 +90,7 @@ impl LicenseLens {
         self
     }
 
-    fn column_allowed(&self, id: ColumnId) -> bool {
+    pub(crate) fn column_allowed(&self, id: ColumnId) -> bool {
         match &self.allowed_columns {
             None => true,
             Some(ids) => ids.contains(&id),
