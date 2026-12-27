@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first. Same result, no per-cell allocation.
 
 ### Fixed
+- Treemap hits point at the right row when a leaf has no visible area
+  (zero, negative, non-finite, or too small to paint). `Hit::row_index` and
+  `Hit::row` used to skip such leaves while `Frame::viewed` kept them, so every
+  later leaf reported an earlier leaf's row.
 - Chart / treemap numbers smaller than `0.005` in magnitude no longer collapse to
   `0`. `fmt_num` (axis ticks, sample and leaf tooltips, treemap leaf labels,
   copyable series / treemap TSV, `Frame::viewed`) keeps enough fraction digits

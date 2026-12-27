@@ -279,6 +279,18 @@ pub(crate) fn render_tree(
     })
 }
 
+/// Leaves under `node` (1 for a leaf), in the order [`collect_leaves`] rows them.
+fn leaf_count(node: &TreeNode) -> u32 {
+    if node.children.is_empty() {
+        return 1;
+    }
+    node.children
+        .iter()
+        .fold(0, |n, c| n.saturating_add(leaf_count(c)))
+}
+
+/// Place `node` and its descendants. `leaf_i` is the [`Frame::viewed`] row of the
+/// next leaf, so it also advances past leaves that get no rectangle.
 fn place_node(
     node: &TreeNode,
     rect: RectF,
@@ -289,6 +301,7 @@ fn place_node(
     leaf_i: &mut u32,
 ) {
     let Some((x, y, w, h)) = to_u32_rect(rect) else {
+        *leaf_i = leaf_i.saturating_add(leaf_count(node));
         return;
     };
     let is_leaf = node.children.is_empty();
@@ -326,6 +339,7 @@ fn place_node(
         h: f64::from(h.saturating_sub(2).saturating_sub(header)),
     };
     if inner.w < 2.0 || inner.h < 2.0 {
+        *leaf_i = leaf_i.saturating_add(leaf_count(node));
         return;
     }
     let masses: Vec<f64> = node.children.iter().map(TreeNode::mass).collect();
