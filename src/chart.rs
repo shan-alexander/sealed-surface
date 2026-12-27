@@ -599,13 +599,55 @@ fn bounds(series: &[Series]) -> (f64, f64, f64, f64) {
     if !xmin.is_finite() {
         return (0.0, 1.0, 0.0, 1.0);
     }
-    if (xmax - xmin).abs() < 1e-9 {
-        xmax = xmin + 1.0;
+    if is_flat(xmin, xmax) {
+        xmax = flat_top(xmin);
     }
-    if (ymax - ymin).abs() < 1e-9 {
-        ymax = ymin + 1.0;
+    if is_flat(ymin, ymax) {
+        ymax = flat_top(ymin);
     }
     (xmin, xmax, ymin, ymax)
+}
+
+/// Whether `min..max` has no spread worth drawing.
+///
+/// The limit is `1e-9` of the values' own size, capped at the historical
+/// `1e-9`, so a span such as `1e-10..5e-10` is drawn as a span rather than as
+/// one flat value, while ordinary axes keep their old threshold.
+fn is_flat(min: f64, max: f64) -> bool {
+    let span = max - min;
+    let size = min.abs().max(max.abs());
+    span == 0.0 || span < 1e-9 * size.min(1.0)
+}
+
+/// Upper end of the axis for data that all sits at `v`.
+///
+/// One unit above `v`, as before, unless that would swamp `v` (below `1e-9`)
+/// or leave tick steps below the gap between neighbouring `f64` values (large
+/// `v`, where adding `1` does nothing or less than a tick step). Then the axis
+/// extends by the larger of `|v|` and sixteen gaps between neighbouring `f64` values.
+fn flat_top(v: f64) -> f64 {
+    let size = v.abs();
+    let unit_top = v + 1.0;
+    let gap = spacing(v);
+    if size > 0.0 && (size < 1e-9 || (unit_top - v) * 0.2 < gap) {
+        let pad = size.max(gap * 16.0);
+        if v + pad > v && (v + pad).is_finite() {
+            return v + pad;
+        }
+    }
+    unit_top
+}
+
+/// Gap between `v` and the next `f64` away from zero, for finite `v`.
+fn spacing(v: f64) -> f64 {
+    let a = v.abs();
+    if a == 0.0 {
+        return f64::from_bits(1);
+    }
+    if !a.is_finite() {
+        return f64::INFINITY;
+    }
+    f64::from_bits(a.to_bits() + 1) - a
 }
 
 fn axis_ticks(min: f64, max: f64, n: usize) -> Vec<f64> {
@@ -647,7 +689,9 @@ fn nice_num(x: f64, round: bool) -> f64 {
 fn nice_axis(min: f64, max: f64, ntick: usize) -> (f64, f64, Vec<f64>) {
     let ntick = ntick.max(2);
     let range = nice_num(max - min, false);
-    let step = nice_num(range / (ntick as f64 - 1.0), true).max(1e-9);
+    // No absolute floor: a floor of `1e-9` flattened axes whose whole span is
+    // smaller than that. `nice_num` already returns a positive step.
+    let step = nice_num(range / (ntick as f64 - 1.0), true);
     let lo = (min / step).floor() * step;
     let hi = (max / step).ceil() * step;
     let mut ticks = Vec::new();

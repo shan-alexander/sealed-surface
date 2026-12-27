@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first. Same result, no per-cell allocation.
 
 ### Fixed
+- Timeseries and scatter axes keep their scale for very small spans and very
+  large flat values. A series spanning less than `1e-9`, such as `1e-10` to
+  `5e-10`, was treated as flat and drawn as a straight line on a `0` to `1.2`
+  axis; the flat test is now relative to the values' size (never looser than
+  before), and the nice-tick step is no longer floored at `1e-9`. A flat series
+  below `1e-9` was also put on a `0` to `1.2` axis. A flat series at about
+  `2e15` or more had its axis extended by `1`, which is below the tick step or
+  does nothing at that size, so it showed one repeated tick; the axis now
+  extends by the value's own size. Ordinary axes are unchanged.
 - Treemap hits point at the right row when a leaf has no visible area
   (zero, negative, non-finite, or too small to paint). `Hit::row_index` and
   `Hit::row` used to skip such leaves while `Frame::viewed` kept them, so every
