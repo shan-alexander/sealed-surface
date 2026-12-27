@@ -13,6 +13,15 @@ pub struct Pixmap {
     data: Vec<u8>,
 }
 
+/// Pixels a clipped draw may touch.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Clip {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
 impl Pixmap {
     pub(crate) fn new(width: u32, height: u32, fill: Rgb) -> Result<Self, Error> {
         if width == 0 || height == 0 {
@@ -109,6 +118,43 @@ impl Pixmap {
                 self.put(cx.saturating_add(px), y.saturating_add(py), color);
             });
             cx = cx.saturating_add(adv);
+        }
+    }
+
+    /// Like [`Self::text_scaled`], but `at` may lie outside the pixmap and only
+    /// pixels inside `clip` are written. `max_w` still drops whole glyphs.
+    pub(crate) fn text_clipped(
+        &mut self,
+        at: (i64, i64),
+        clip: Clip,
+        s: &str,
+        color: Rgb,
+        max_w: u32,
+        scale: crate::appearance::TypeScale,
+    ) {
+        let adv = scale.advance();
+        let (x1, y1) = (i64::from(clip.x), i64::from(clip.y));
+        let (x2, y2) = (x1 + i64::from(clip.w), y1 + i64::from(clip.h));
+        let mut used = 0u32;
+        for ch in s.chars() {
+            if used.saturating_add(adv) > max_w {
+                break;
+            }
+            let gx = at.0 + i64::from(used);
+            used += adv;
+            if gx >= x2 {
+                break;
+            }
+            if gx + i64::from(adv) <= x1 {
+                continue;
+            }
+            font::each_pixel_scaled(ch, scale, |px, py| {
+                let (x, y) = (gx + i64::from(px), at.1 + i64::from(py));
+                if x >= x1 && x < x2 && y >= y1 && y < y2 {
+                    // In range: the clip corners are u32.
+                    self.put(x as u32, y as u32, color);
+                }
+            });
         }
     }
 
