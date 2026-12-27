@@ -185,7 +185,6 @@ fn render_plot(
     let pixmap_h = vp.height.clamp(1, MAX_PIXMAP_AXIS);
     let mut pm = Pixmap::new(pixmap_w, pixmap_h, theme.background)?;
 
-    let left = scale.plot_left();
     let right = scale.pad();
     let top: u32 = if request.caption.is_some() {
         scale.header_height()
@@ -193,9 +192,7 @@ fn render_plot(
         scale.pad()
     };
     let bottom = scale.plot_bottom();
-    let plot_x0 = left;
     let plot_y0 = top;
-    let plot_w = pixmap_w.saturating_sub(left.saturating_add(right)).max(8);
     let plot_h = pixmap_h.saturating_sub(top.saturating_add(bottom)).max(8);
 
     if let Some(caption) = &request.caption {
@@ -222,6 +219,13 @@ fn render_plot(
         (ymin, ymax, axis_ticks(ymin, ymax, ntick))
     };
 
+    let mut buf = String::with_capacity(16);
+    let y_labels = TickLabels::for_ticks(&yticks);
+    let plot_x0 = y_gutter(y_labels, &yticks, scale, pixmap_w, &mut buf);
+    let plot_w = pixmap_w
+        .saturating_sub(plot_x0.saturating_add(right))
+        .max(8);
+
     pm.fill_rect(plot_x0, plot_y0, plot_w, plot_h, style.plot_background);
     pm.hline(plot_x0, plot_y0, plot_w, theme.grid);
     pm.hline(
@@ -238,17 +242,15 @@ fn render_plot(
         theme.grid,
     );
 
-    let mut buf = String::with_capacity(16);
     let mut boxes = Vec::new();
 
     let grid_line = theme.grid;
-    let y_labels = TickLabels::for_ticks(&yticks);
     for (i, t) in yticks.iter().enumerate() {
         let py = map_y(*t, ymin, ymax, plot_y0, plot_h);
         pm.hline(plot_x0, py, plot_w, grid_line);
         buf.clear();
         y_labels.write(*t, &mut buf);
-        let tw = crate::font::measure(&buf, scale).saturating_add(4);
+        let tw = crate::font::measure(&buf, scale).saturating_add(Y_LABEL_GAP);
         let tx = plot_x0.saturating_sub(tw.min(plot_x0));
         pm.text_scaled(
             tx,
@@ -449,6 +451,32 @@ fn render_plot(
         visible_row_start: 0,
         visible_row_end: n,
     })
+}
+
+/// Space between a Y label and the plot, in pixels.
+const Y_LABEL_GAP: u32 = 4;
+
+/// Left edge of the plot: room for the widest Y label.
+///
+/// Never narrower than [`TypeScale::plot_left`], so axes with ordinary labels
+/// keep their layout. The gutter stops growing at half the frame, which leaves
+/// a readable plot; a label wider than that still runs into it uncut, because a
+/// number with digits missing would read as a different number.
+fn y_gutter(
+    labels: TickLabels,
+    ticks: &[f64],
+    scale: TypeScale,
+    frame_w: u32,
+    buf: &mut String,
+) -> u32 {
+    let mut widest = 0;
+    for t in ticks {
+        buf.clear();
+        labels.write(*t, buf);
+        widest = widest.max(crate::font::measure(buf, scale));
+    }
+    let min = scale.plot_left();
+    widest.saturating_add(Y_LABEL_GAP).min(frame_w / 2).max(min)
 }
 
 fn series_tooltip(

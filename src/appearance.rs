@@ -113,7 +113,10 @@ impl TypeScale {
         }
     }
 
-    /// Y-axis label gutter for charts.
+    /// Smallest Y-axis label gutter for charts, about seven glyphs.
+    ///
+    /// The painter widens it, up to half the frame, when a label needs more
+    /// room. Read positions from [`crate::HitMap`] rather than from this value.
     #[must_use]
     pub const fn plot_left(self) -> u32 {
         self.advance().saturating_mul(7).saturating_add(self.pad())
