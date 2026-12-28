@@ -31,11 +31,15 @@ impl Pixmap {
             .checked_mul(height as usize)
             .and_then(|px| px.checked_mul(3))
             .ok_or(Error::Raster("pixmap too large"))?;
-        let mut data = vec![0u8; n];
-        for px in data.chunks_exact_mut(3) {
-            px[0] = fill.r;
-            px[1] = fill.g;
-            px[2] = fill.b;
+        let mut data = Vec::with_capacity(n);
+        for _ in 0..width {
+            data.push(fill.r);
+            data.push(fill.g);
+            data.push(fill.b);
+        }
+        while data.len() < n {
+            let copy = data.len().min(n - data.len());
+            data.extend_from_within(..copy);
         }
         Ok(Self {
             width,
@@ -264,22 +268,27 @@ fn encode_png(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, Error> {
         return Err(Error::Raster("rgb length does not match dimensions"));
     }
 
-    let mut raw = Vec::with_capacity((width as usize + 1) * height as usize * 3);
-    for y in 0..height as usize {
+    let row_bytes = (width as usize)
+        .checked_mul(3)
+        .ok_or(Error::Raster("png size overflow"))?;
+    let raw_len = row_bytes
+        .checked_add(1)
+        .and_then(|r| r.checked_mul(height as usize))
+        .ok_or(Error::Raster("png size overflow"))?;
+    let mut raw = Vec::with_capacity(raw_len);
+    for row in rgb.chunks_exact(row_bytes) {
         raw.push(0);
-        let start = y * width as usize * 3;
-        let end = start + width as usize * 3;
-        raw.extend_from_slice(&rgb[start..end]);
+        raw.extend_from_slice(row);
     }
 
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-    let mut ihdr = Vec::new();
-    ihdr.extend_from_slice(&width.to_be_bytes());
-    ihdr.extend_from_slice(&height.to_be_bytes());
-    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
-    write_chunk(&mut out, *b"IHDR", &ihdr);
     let deflated = deflate::zlib_deflate(&raw);
+    let mut out = Vec::with_capacity(8 + 25 + 12 + deflated.len() + 12);
+    out.extend_from_slice(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8..13].copy_from_slice(&[8, 2, 0, 0, 0]);
+    write_chunk(&mut out, *b"IHDR", &ihdr);
     write_chunk(&mut out, *b"IDAT", &deflated);
     write_chunk(&mut out, *b"IEND", &[]);
     Ok(out)
@@ -289,19 +298,16 @@ fn write_chunk(out: &mut Vec<u8>, ty: [u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     out.extend_from_slice(&ty);
     out.extend_from_slice(data);
-    let mut crc_in = Vec::with_capacity(4 + data.len());
-    crc_in.extend_from_slice(&ty);
-    crc_in.extend_from_slice(data);
-    out.extend_from_slice(&crc32(&crc_in).to_be_bytes());
+    let crc = crc32_update(crc32_update(0xFFFF_FFFF, &ty), data) ^ 0xFFFF_FFFF;
+    out.extend_from_slice(&crc.to_be_bytes());
 }
 
-fn crc32(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
+fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
     for &b in data {
         let idx = ((crc ^ u32::from(b)) & 0xFF) as usize;
         crc = CRC_TABLE[idx] ^ (crc >> 8);
     }
-    crc ^ 0xFFFF_FFFF
+    crc
 }
 
 const CRC_TABLE: [u32; 256] = make_crc_table();
