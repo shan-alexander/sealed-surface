@@ -600,10 +600,10 @@ fn bounds(series: &[Series]) -> (f64, f64, f64, f64) {
         return (0.0, 1.0, 0.0, 1.0);
     }
     if is_flat(xmin, xmax) {
-        xmax = flat_top(xmin);
+        (xmin, xmax) = flat_range(xmin);
     }
     if is_flat(ymin, ymax) {
-        ymax = flat_top(ymin);
+        (ymin, ymax) = flat_range(ymin);
     }
     (xmin, xmax, ymin, ymax)
 }
@@ -619,26 +619,46 @@ fn is_flat(min: f64, max: f64) -> bool {
     span == 0.0 || span < 1e-9 * size.min(1.0)
 }
 
-/// Upper end of the axis for data that all sits at `v`.
+/// Axis range for data that all sits at `v`.
 ///
 /// One unit above `v`, as before, unless that would swamp `v` (below `1e-9`)
 /// or leave tick steps below the gap between neighbouring `f64` values (large
 /// `v`, where adding `1` does nothing or less than a tick step). Then the axis
-/// extends by the larger of `|v|` and sixteen gaps between neighbouring `f64` values.
-fn flat_top(v: f64) -> f64 {
+/// extends by the larger of `|v|` and sixteen gaps between neighbouring `f64`
+/// values: upwards, or downwards when going up would pass `f64::MAX`.
+fn flat_range(v: f64) -> (f64, f64) {
     let size = v.abs();
     let unit_top = v + 1.0;
     let gap = spacing(v);
     if size > 0.0 && (size < 1e-9 || (unit_top - v) * 0.2 < gap) {
         let pad = size.max(gap * 16.0);
         if v + pad > v && (v + pad).is_finite() {
-            return v + pad;
+            return (v, v + pad);
+        }
+        if v - pad < v && (v - pad).is_finite() {
+            return (v - pad, v);
         }
     }
-    unit_top
+    (v, unit_top)
+}
+
+/// Where `v` sits between `min` and `max`, as a fraction.
+///
+/// `max - min` overflows to infinity when the range is wider than `f64::MAX`
+/// (such as `-1e308..1e308`); then both ends are halved first, which cannot
+/// overflow.
+fn fraction(v: f64, min: f64, max: f64) -> f64 {
+    let span = max - min;
+    if span.is_finite() {
+        (v - min) / span
+    } else {
+        (v * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5)
+    }
 }
 
 /// Gap between `v` and the next `f64` away from zero, for finite `v`.
+///
+/// At `f64::MAX` there is no next value, so the gap below it is used.
 fn spacing(v: f64) -> f64 {
     let a = v.abs();
     if a == 0.0 {
@@ -647,14 +667,30 @@ fn spacing(v: f64) -> f64 {
     if !a.is_finite() {
         return f64::INFINITY;
     }
-    f64::from_bits(a.to_bits() + 1) - a
+    let up = f64::from_bits(a.to_bits() + 1);
+    if up.is_finite() {
+        up - a
+    } else {
+        a - f64::from_bits(a.to_bits() - 1)
+    }
 }
 
 fn axis_ticks(min: f64, max: f64, n: usize) -> Vec<f64> {
     let n = n.max(2);
     let span = max - min;
+    if (span * ((n - 1) as f64)).is_finite() {
+        return (0..n)
+            .map(|i| min + span * (i as f64) / ((n - 1) as f64))
+            .collect();
+    }
+    // The span, or a multiple of it, overflows; step by a fraction of half the
+    // span twice so no product or sum passes `f64::MAX`.
+    let half = max * 0.5 - min * 0.5;
     (0..n)
-        .map(|i| min + span * (i as f64) / ((n - 1) as f64))
+        .map(|i| {
+            let d = half * ((i as f64) / ((n - 1) as f64));
+            min + d + d
+        })
         .collect()
 }
 
@@ -689,15 +725,23 @@ fn nice_num(x: f64, round: bool) -> f64 {
 fn nice_axis(min: f64, max: f64, ntick: usize) -> (f64, f64, Vec<f64>) {
     let ntick = ntick.max(2);
     let range = nice_num(max - min, false);
+    // Near `f64::MAX` the span, the rounded-up range or the outer ticks can
+    // overflow. Even ticks between the data ends stay finite.
+    if !(max - min).is_finite() || !range.is_finite() {
+        return (min, max, axis_ticks(min, max, ntick));
+    }
     // No absolute floor: a floor of `1e-9` flattened axes whose whole span is
     // smaller than that. `nice_num` already returns a positive step.
     let step = nice_num(range / (ntick as f64 - 1.0), true);
     let lo = (min / step).floor() * step;
     let hi = (max / step).ceil() * step;
+    if !lo.is_finite() || !hi.is_finite() {
+        return (min, max, axis_ticks(min, max, ntick));
+    }
     let mut ticks = Vec::new();
     let mut x = lo;
     let mut guard = 0u32;
-    while x <= hi + step * 0.5 && guard < 32 {
+    while x.is_finite() && x <= hi + step * 0.5 && guard < 32 {
         ticks.push(x);
         x += step;
         guard += 1;
@@ -749,12 +793,12 @@ fn fill_area_segment(
 }
 
 fn map_x(x: f64, xmin: f64, xmax: f64, x0: u32, w: u32) -> u32 {
-    let t = ((x - xmin) / (xmax - xmin)).clamp(0.0, 1.0);
+    let t = fraction(x, xmin, xmax).clamp(0.0, 1.0);
     x0 + ((t * f64::from(w.saturating_sub(1))) as u32)
 }
 
 fn map_y(y: f64, ymin: f64, ymax: f64, y0: u32, h: u32) -> u32 {
-    let t = ((y - ymin) / (ymax - ymin)).clamp(0.0, 1.0);
+    let t = fraction(y, ymin, ymax).clamp(0.0, 1.0);
     y0 + (((1.0 - t) * f64::from(h.saturating_sub(1))) as u32)
 }
 
@@ -1005,6 +1049,37 @@ mod tests {
             labels(&axis_ticks(0.00004, 0.00204, 2)),
             ["0.00004", "0.002"]
         );
+    }
+
+    #[test]
+    fn axes_near_f64_max_stay_finite_and_increasing() {
+        let m = f64::MAX;
+        assert_eq!(flat_range(m), (0.0, m));
+        assert_eq!(flat_range(-m), (-m, 0.0));
+        assert_eq!(flat_range(1e308), (0.0, 1e308));
+        for (min, max) in [
+            (-m, m),
+            (0.0, m),
+            (-m, 0.0),
+            (1e307, 1.7e308),
+            (-1e308, 1e308),
+        ] {
+            for ticks in [axis_ticks(min, max, 5), nice_axis(min, max, 5).2] {
+                assert!(ticks.len() >= 2, "{min:e}..{max:e}: {ticks:?}");
+                assert!(
+                    ticks.iter().all(|t| t.is_finite()),
+                    "{min:e}..{max:e}: {ticks:?}"
+                );
+                assert!(
+                    ticks.windows(2).all(|w| w[0] < w[1]),
+                    "{min:e}..{max:e}: {ticks:?}"
+                );
+            }
+            assert_eq!(fraction(min, min, max), 0.0);
+            assert_eq!(fraction(max, min, max), 1.0);
+        }
+        assert_eq!(axis_ticks(-m, m, 3), vec![-m, 0.0, m]);
+        assert_eq!(fraction(0.0, -m, m), 0.5);
     }
 
     #[test]
