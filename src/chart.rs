@@ -770,12 +770,22 @@ const TWO_DECIMAL_ZERO_LIMIT: f64 = 0.005;
 const SCIENTIFIC_BELOW: f64 = 1e-6;
 /// Most fraction digits used for small values in fixed notation.
 const MAX_SMALL_DECIMALS: usize = 8;
+/// From this magnitude up, chart / treemap numbers use scientific notation.
+/// `{:.2}` writes the exact decimal expansion, which from about `1e16.5` on
+/// ends in digits the value does not have (`4e29` became
+/// `399999999999999965732603428864`), and even exact labels grow past twenty
+/// digits and crowd the plot.
+const SCIENTIFIC_FROM: f64 = 1e16;
+/// Most mantissa fraction digits in a scientific tick label. An `f64` has at
+/// most 17 significant digits, and a format precision must fit in a `u16`.
+const MAX_SCIENTIFIC_PRECISION: usize = 17;
 
 /// Format a chart / treemap number for glyph painting and copyable TSV.
 ///
 /// Two decimals with trailing zeros trimmed, except that a nonzero value that
 /// would round to `0` keeps enough fraction digits to stay nonzero (at most
 /// eight), and magnitudes below `1e-6` use scientific notation (`2.5e-7`).
+/// Magnitudes of `1e16` and above also use scientific notation (`4e29`).
 pub(crate) fn fmt_num(v: f64, out: &mut String) {
     use std::fmt::Write as _;
     let start = out.len();
@@ -790,6 +800,10 @@ pub(crate) fn fmt_num(v: f64, out: &mut String) {
             let _ = write!(out, "{v:.decimals$}");
             trim_fraction_zeros(out, start);
         }
+        return;
+    }
+    if v.is_finite() && a >= SCIENTIFIC_FROM {
+        let _ = write!(out, "{v:e}");
         return;
     }
     let _ = write!(out, "{v:.2}");
@@ -817,6 +831,7 @@ impl TickLabels {
             _ => (0.0, 0.0),
         };
         let step = (last - first) / ticks.len().saturating_sub(1).max(1) as f64;
+        let largest = first.abs().max(last.abs());
         let decimals = if step > 0.0 && step.is_finite() {
             // Two significant digits of the step; trailing zeros are trimmed.
             ((-step.log10()).floor().max(0.0) as usize).saturating_add(2)
@@ -826,7 +841,7 @@ impl TickLabels {
         Self {
             step,
             decimals,
-            scientific: first.abs().max(last.abs()) < SCIENTIFIC_BELOW,
+            scientific: largest < SCIENTIFIC_BELOW || largest >= SCIENTIFIC_FROM,
         }
     }
 
@@ -840,10 +855,27 @@ impl TickLabels {
             return;
         }
         if self.scientific {
-            // Round the mantissa where the step's own digits end.
+            // Collapsed ticks (all equal, so the step is `0`) or a non-finite
+            // step or tick give no usable step. `tick / 0` is infinite, and an
+            // infinite precision panics with "Formatting argument out of range".
+            // Write the tick on its own instead.
+            if !(self.step > 0.0 && self.step.is_finite() && tick.is_finite()) {
+                if tick == 0.0 {
+                    out.push('0');
+                } else {
+                    fmt_num(tick, out);
+                }
+                return;
+            }
+            // Round the mantissa where the step's own digits end. The ratio is
+            // finite here, so this stays far below the `u16` precision limit.
             let above_step = (tick.abs() / self.step).log10().ceil().max(0.0) as usize;
             let start = out.len();
-            let _ = write!(out, "{tick:.*e}", above_step.saturating_add(1));
+            // An `f64` needs at most 17 significant digits, so this cap never
+            // drops a digit, and the precision stays in range even if the
+            // ratio above ever overflowed.
+            let precision = above_step.saturating_add(1).min(MAX_SCIENTIFIC_PRECISION);
+            let _ = write!(out, "{tick:.*e}", precision);
             if let Some(e) = out[start..].find('e').map(|i| start + i) {
                 let kept = out[start..e]
                     .trim_end_matches('0')
@@ -1027,6 +1059,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn tick_labels_on_a_huge_axis_are_scientific_and_short() {
+        assert_eq!(
+            nice_labels(5e29, 1e30),
+            ["4e29", "6e29", "8e29", "1e30", "1.2e30"]
+        );
+    }
+
+    #[test]
+    fn collapsed_scientific_ticks_are_labelled_without_panicking() {
+        // All ticks equal, so the step is zero and gives no precision.
+        assert_eq!(labels(&[1e-20, 1e-20, 1e-20]), ["1e-20", "1e-20", "1e-20"]);
+        assert_eq!(labels(&[1e16, 1e16]), ["1e16", "1e16"]);
+        assert_eq!(labels(&[-1e16; 3]), ["-1e16", "-1e16", "-1e16"]);
     }
 
     #[test]
