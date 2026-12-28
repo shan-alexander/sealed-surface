@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first. Same result, no per-cell allocation.
 
 ### Fixed
+- Table float cells of magnitude `1e16` and above are painted in scientific
+  notation (`4e29`). Fixed decimals wrote the exact decimal expansion of the
+  `f64`, so `4e29` was painted as `399999999999999965732603428864.00`, and
+  `f64::MAX` as 309 digits, wider than any column. This covers the cell, its
+  tooltip and the copyable TSV. Smaller floats keep their fixed decimals.
 - Timeseries and scatter axes keep their scale for very small spans and very
   large flat values. A series spanning less than `1e-9`, such as `1e-10` to
   `5e-10`, was treated as flat and drawn as a straight line on a `0` to `1.2`

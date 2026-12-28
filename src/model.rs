@@ -72,6 +72,9 @@ pub enum CellValue {
     Redacted,
 }
 
+/// From this magnitude up, float cells are painted in scientific notation.
+const SCIENTIFIC_FROM: f64 = 1e16;
+
 impl CellValue {
     /// Text cell.
     #[must_use]
@@ -92,6 +95,22 @@ impl CellValue {
     }
 
     /// Append the paint glyphs to `out`. Caller owns the buffer (hot path).
+    ///
+    /// A [`CellValue::Float`] is written with its `decimals` (at most 8) after
+    /// the decimal point, except that magnitudes of `1e16` and above are
+    /// written in scientific notation (`4e29`), which ignores `decimals`.
+    ///
+    /// ```rust
+    /// use sealed_surface::CellValue;
+    ///
+    /// let mut out = String::new();
+    /// CellValue::float(4e29, 2).write_paint(&mut out, "....");
+    /// assert_eq!(out, "4e29");
+    ///
+    /// let mut out = String::new();
+    /// CellValue::float(49.0, 2).write_paint(&mut out, "....");
+    /// assert_eq!(out, "49.00");
+    /// ```
     pub fn write_paint(&self, out: &mut String, redacted_placeholder: &str) {
         match self {
             Self::Empty => {}
@@ -100,8 +119,17 @@ impl CellValue {
                 let _ = write!(out, "{v}");
             }
             Self::Float { value, decimals } => {
-                let d = usize::from((*decimals).min(8));
-                let _ = write!(out, "{value:.d$}");
+                // Fixed decimals write the exact decimal expansion of the
+                // f64. From about 1e16.5 that ends in digits the value does
+                // not have (4e29 became 399999999999999965732603428864.00),
+                // and even exact values grow past twenty digits, wider than a
+                // column can show. Scientific notation stays short and honest.
+                if value.is_finite() && value.abs() >= SCIENTIFIC_FROM {
+                    let _ = write!(out, "{value:e}");
+                } else {
+                    let d = usize::from((*decimals).min(8));
+                    let _ = write!(out, "{value:.d$}");
+                }
             }
             Self::Redacted => out.push_str(redacted_placeholder),
         }
