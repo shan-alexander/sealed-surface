@@ -225,6 +225,17 @@ fn render_plot(
     let plot_w = pixmap_w
         .saturating_sub(plot_x0.saturating_add(right))
         .max(8);
+    let x_labels = TickLabels::for_ticks(&xticks);
+    let plot_w = XAxis {
+        labels: x_labels,
+        ticks: &xticks,
+        min: xmin,
+        max: xmax,
+        x0: plot_x0,
+        scale,
+        frame_w: pixmap_w,
+    }
+    .plot_width(plot_w, &mut buf);
 
     pm.fill_rect(plot_x0, plot_y0, plot_w, plot_h, style.plot_background);
     pm.hline(plot_x0, plot_y0, plot_w, theme.grid);
@@ -273,21 +284,28 @@ fn render_plot(
             kind: HitKind::TickY,
         });
     }
-    let x_labels = TickLabels::for_ticks(&xticks);
     for (i, t) in xticks.iter().enumerate() {
         let px = map_x(*t, xmin, xmax, plot_x0, plot_w);
         pm.vline(px, plot_y0, plot_h, grid_line);
         buf.clear();
         x_labels.write(*t, &mut buf);
-        let tw = crate::font::measure(&buf, scale).saturating_add(2);
+        let measured = crate::font::measure(&buf, scale);
+        let tw = measured.saturating_add(2);
+        let mut tx = px.saturating_sub(tw / 2);
+        // Narrowing the plot stops at a limit. A label that would still lose
+        // digits moves left instead.
+        let ink = measured.saturating_sub(scale.pixel());
+        if tx.saturating_add(ink) > pixmap_w {
+            tx = tx.min(pixmap_w.saturating_sub(measured));
+        }
         let ty = plot_y0.saturating_add(plot_h).saturating_add(4);
-        pm.text_scaled(px.saturating_sub(tw / 2), ty, &buf, theme.text, tw, scale);
+        pm.text_scaled(tx, ty, &buf, theme.text, tw, scale);
         boxes.push(CellBox {
             row_index: None,
             col_index: i as u32,
             row: RowId(0),
             col: ColumnId(i as u32),
-            x: px.saturating_sub(tw / 2),
+            x: tx,
             y: ty,
             w: tw.max(8),
             h: scale.row_height().clamp(10, 18),
@@ -477,6 +495,72 @@ fn y_gutter(
     }
     let min = scale.plot_left();
     widest.saturating_add(Y_LABEL_GAP).min(frame_w / 2).max(min)
+}
+
+/// The X axis, before painting: used to make room for its labels.
+struct XAxis<'a> {
+    labels: TickLabels,
+    ticks: &'a [f64],
+    min: f64,
+    max: f64,
+    x0: u32,
+    scale: TypeScale,
+    frame_w: u32,
+}
+
+impl XAxis<'_> {
+    /// Plot width with room on the right for the X labels.
+    ///
+    /// Unchanged when every label's pixels fit, so short labels keep their
+    /// layout. Otherwise the plot ends further left by as little as needed,
+    /// which keeps each label centred under its tick. The plot never gets
+    /// narrower than half its original width (or 8 pixels).
+    fn plot_width(&self, plot_w: u32, buf: &mut String) -> u32 {
+        let start = |t: f64, w: u32, measured: u32| {
+            map_x(t, self.min, self.max, self.x0, w).saturating_sub(measured.saturating_add(2) / 2)
+        };
+        let clipped = self.ticks.iter().any(|&t| {
+            buf.clear();
+            self.labels.write(t, buf);
+            let measured = crate::font::measure(buf, self.scale);
+            let ink = measured.saturating_sub(self.scale.pixel());
+            start(t, plot_w, measured).saturating_add(ink) > self.frame_w
+        });
+        if !clipped {
+            return plot_w;
+        }
+        let min_w = (plot_w - plot_w / 2).max(8).min(plot_w);
+        let mut width = plot_w;
+        for &t in self.ticks {
+            buf.clear();
+            self.labels.write(t, buf);
+            let measured = crate::font::measure(buf, self.scale);
+            // Keep the whole label box inside, which leaves a small margin.
+            let box_w = measured.saturating_add(2).max(8);
+            let fits = |w: u32| start(t, w, measured).saturating_add(box_w) <= self.frame_w;
+            if fits(width) {
+                continue;
+            }
+            if !fits(min_w) {
+                width = min_w;
+                break;
+            }
+            // Ticks only move left as the plot narrows: binary search for the
+            // widest plot that fits this label.
+            let mut lo = min_w;
+            let mut hi = width;
+            while hi - lo > 1 {
+                let mid = lo + (hi - lo) / 2;
+                if fits(mid) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            width = lo;
+        }
+        width
+    }
 }
 
 fn series_tooltip(
@@ -1037,5 +1121,103 @@ mod tests {
         let mut s = String::from("10");
         fmt_num(20.0, &mut s);
         assert_eq!(s, "1020");
+    }
+    /// Decoded RGB rows of a frame, without PNG filter bytes.
+    fn frame_rgb(frame: &Frame) -> Vec<u8> {
+        let mut z = Vec::new();
+        let mut i = 8;
+        while i + 12 <= frame.png.len() {
+            let len = u32::from_be_bytes(frame.png[i..i + 4].try_into().unwrap()) as usize;
+            if &frame.png[i + 4..i + 8] == b"IDAT" {
+                z.extend_from_slice(&frame.png[i + 8..i + 8 + len]);
+            }
+            i += len + 12;
+        }
+        let raw = crate::deflate::zlib_inflate(&z).unwrap();
+        raw.chunks_exact(frame.content_width as usize * 3 + 1)
+            .flat_map(|row| row[1..].iter().copied())
+            .collect()
+    }
+
+    #[test]
+    fn last_x_label_paints_every_digit() {
+        for look in [
+            Appearance::compact(),
+            Appearance::large(),
+            Appearance::xlarge(),
+        ] {
+            for scatter in [false, true] {
+                // Wide enough to keep the label centred, and narrow enough to
+                // need the label itself to move left.
+                for factor in [2, 1] {
+                    let scale = look.type_scale;
+                    let width = if factor == 2 {
+                        400 * scale.pixel()
+                    } else {
+                        scale.plot_left() + 40
+                    };
+                    let layout = SeriesLayout::try_new(vec![Series::new(
+                        0,
+                        "s",
+                        vec![
+                            SeriesPoint::new(-5000.0, 1.0),
+                            SeriesPoint::new(-1000.0, 4.0),
+                        ],
+                    )])
+                    .unwrap();
+                    let mut surface =
+                        Surface::new(crate::SurfaceMode::Sealed, crate::LicenseLens::open());
+                    surface.set_appearance(look);
+                    let request = FrameRequest::full(crate::Viewport::window(width, 260));
+                    let frame = if scatter {
+                        surface.render_scatter(&layout, &request)
+                    } else {
+                        surface.render_series(&layout, &request)
+                    }
+                    .unwrap();
+
+                    let b = *frame
+                        .hits
+                        .boxes
+                        .iter()
+                        .rev()
+                        .find(|b| b.kind == HitKind::TickX)
+                        .unwrap();
+                    let theme = look.theme;
+                    let label = "-1000";
+                    let label_w = crate::font::measure(label, scale);
+                    let mut expected =
+                        Pixmap::new(label_w, 7 * scale.pixel(), theme.background).unwrap();
+                    expected.text_scaled(0, 0, label, theme.text, label_w, scale);
+                    let rgb = frame_rgb(&frame);
+                    assert!(
+                        b.x + label_w - scale.pixel() <= width,
+                        "{scale:?}, scatter {scatter}, width {width}: label box ends outside"
+                    );
+                    for y in 0..expected.height() {
+                        for x in 0..label_w - scale.pixel() {
+                            let i = ((b.y + y) * width + b.x + x) as usize * 3;
+                            let want = expected.get(x, y).unwrap();
+                            let got = &rgb[i..i + 3];
+                            if factor == 2 {
+                                assert_eq!(
+                                    got,
+                                    &[want.r, want.g, want.b],
+                                    "{scale:?}, scatter {scatter}, width {width}: pixel {x},{y}"
+                                );
+                            } else if want == theme.text {
+                                // Neighbouring labels overlap on a frame this
+                                // narrow, but every digit is still painted.
+                                assert_eq!(
+                                    got,
+                                    &[want.r, want.g, want.b],
+                                    "{scale:?}, scatter {scatter}, width {width}: pixel {x},{y}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

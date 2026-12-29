@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first. Same result, no per-cell allocation.
 
 ### Fixed
+- Timeseries and scatter keep X axis labels inside the right edge of the frame.
+  A label near that edge, such as `-1000`, used to lose its last digits. The
+  plot now ends further left when needed, but never narrower than half its
+  original width; if a label would still be cut, the label itself moves left.
+  Charts whose labels already fit are drawn as before.
 - Timeseries and scatter axes keep their scale for very small spans and very
   large flat values. A series spanning less than `1e-9`, such as `1e-10` to
   `5e-10`, was treated as flat and drawn as a straight line on a `0` to `1.2`
