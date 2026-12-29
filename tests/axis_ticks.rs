@@ -11,7 +11,7 @@ use sealed_surface::{
 const W: u32 = 640;
 const H: u32 = 240;
 
-/// Label widths of the first four ticks. The fifth x tick runs off the image.
+/// Label widths of the first four ticks.
 fn tick_widths(frame: &Frame, kind: HitKind) -> [u32; 4] {
     let mut extent = [(W, 0); 4];
     for (x, y) in (0..H).flat_map(|y| (0..W).map(move |x| (x, y))) {
