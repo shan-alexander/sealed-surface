@@ -10,8 +10,8 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use sealed_surface::{
-    CellValue, Column, FrameRequest, Grid, LicenseLens, Pointer, Row, Surface, SurfaceMode,
-    Viewport,
+    CellValue, Column, ColumnId, FrameRequest, Grid, LicenseLens, Pointer, Row, Surface,
+    SurfaceMode, Viewport,
 };
 
 const MIN_RUNS: usize = 15;
@@ -65,6 +65,11 @@ fn time<T>(name: &str, rows: u32, mut f: impl FnMut() -> T) {
 }
 
 fn main() {
+    // `cargo bench --bench table -- lens` runs only the lens timings.
+    if std::env::args().skip(1).any(|a| a == "lens") {
+        lens_benches();
+        return;
+    }
     let open = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
     let public = Surface::default();
     for n in [100, 10_000, 50_000] {
@@ -86,6 +91,46 @@ fn main() {
         });
         time("render, public lens", n, || {
             public.render(black_box(&grid), &measured)
+        });
+        println!();
+    }
+    lens_benches();
+}
+
+/// A wide grid of integers, so the lens (not cloning strings) is what is timed.
+fn wide(n: u32, cols: u32) -> Grid {
+    let columns = (0..cols).map(|c| Column::new(c, "qty")).collect();
+    let rows = (0..n)
+        .map(|r| {
+            Row::new(
+                r,
+                (0..cols)
+                    .map(|c| CellValue::int(i64::from(r % 1000) + i64::from(c)))
+                    .collect(),
+            )
+        })
+        .collect();
+    match Grid::try_new(columns, rows) {
+        Ok(grid) => grid,
+        Err(e) => panic!("fixture grid: {e}"),
+    }
+}
+
+/// `LicenseLens::apply` alone: with no column filter, and with a filter that
+/// lists every other column.
+fn lens_benches() {
+    let open = LicenseLens::open();
+    for (n, cols) in [(10, 5), (10_000, 5), (50_000, 5), (5_000, 40), (2_000, 100)] {
+        let grid = wide(n, cols);
+        let ids = (0..cols).step_by(2).rev().map(ColumnId).collect();
+        let filtered = LicenseLens::open().with_allowed_columns(ids);
+        println!("-- lens, {cols} columns");
+        time("lens, open", n, || open.apply(black_box(&grid)));
+        time("lens, allowed columns", n, || {
+            filtered.apply(black_box(&grid))
+        });
+        time("lens, public", n, || {
+            LicenseLens::default().apply(black_box(&grid))
         });
         println!();
     }

@@ -105,6 +105,9 @@ impl LicenseLens {
     /// Original scalars for those cells are not cloned or retained.
     #[must_use]
     pub fn apply(&self, grid: &Grid) -> Grid {
+        if self.allowed_columns.is_some() && self.sample_clear_rows.min(grid.rows.len()) > 1 {
+            return self.apply_filtered(grid);
+        }
         let ncols = grid.columns.len();
         let mut rows = Vec::with_capacity(grid.rows.len());
         for (ri, row) in grid.rows.iter().enumerate() {
@@ -119,6 +122,42 @@ impl LicenseLens {
                 } else {
                     cells.push(CellValue::Redacted);
                 }
+            }
+            rows.push(crate::model::Row { id: row.id, cells });
+        }
+        Grid {
+            columns: grid.columns.clone(),
+            rows,
+        }
+    }
+
+    /// Column-filtered lens with at least two rows to copy from. One lookup
+    /// per column replaces one lookup per cell.
+    fn apply_filtered(&self, grid: &Grid) -> Grid {
+        let ncols = grid.columns.len();
+        let allowed: Vec<bool> = grid
+            .columns
+            .iter()
+            .map(|col| self.column_allowed(col.id))
+            .collect();
+        let (clear, hidden) = grid
+            .rows
+            .split_at(self.sample_clear_rows.min(grid.rows.len()));
+        let mut rows = Vec::with_capacity(grid.rows.len());
+        for row in clear {
+            let mut cells = Vec::with_capacity(ncols);
+            for (ci, &allow) in allowed.iter().enumerate() {
+                match row.cells.get(ci) {
+                    Some(cell) if allow => cells.push(cell.clone()),
+                    _ => cells.push(CellValue::Redacted),
+                }
+            }
+            rows.push(crate::model::Row { id: row.id, cells });
+        }
+        for row in hidden {
+            let mut cells = Vec::with_capacity(ncols);
+            for _ in 0..ncols {
+                cells.push(CellValue::Redacted);
             }
             rows.push(crate::model::Row { id: row.id, cells });
         }
@@ -151,5 +190,91 @@ impl LicenseLens {
 impl Default for LicenseLens {
     fn default() -> Self {
         Self::from_tier(AccessTier::Public)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Column, Row};
+
+    /// The per-cell definition: each cell stays only when its row is within
+    /// the limit and its column is listed.
+    fn reference(lens: &LicenseLens, grid: &Grid) -> Grid {
+        let mut out = Grid {
+            columns: grid.columns.clone(),
+            rows: Vec::new(),
+        };
+        for (ri, row) in grid.rows.iter().enumerate() {
+            let mut cells = Vec::new();
+            for (ci, col) in grid.columns.iter().enumerate() {
+                let listed = match &lens.allowed_columns {
+                    None => true,
+                    Some(ids) => ids.contains(&col.id),
+                };
+                match row.cells.get(ci) {
+                    Some(cell) if ri < lens.sample_clear_rows && listed => cells.push(cell.clone()),
+                    _ => cells.push(CellValue::Redacted),
+                }
+            }
+            out.rows.push(Row { id: row.id, cells });
+        }
+        out
+    }
+
+    #[test]
+    fn apply_matches_the_per_cell_definition() {
+        let sample = [
+            CellValue::text("ACME-SKU-1"),
+            CellValue::float(49.0, 2),
+            CellValue::int(3),
+            CellValue::Empty,
+            CellValue::Redacted,
+        ];
+        // Column ids need not follow positions, and a host can repeat one.
+        for ids in [vec![], vec![4], vec![4, 2, 9], vec![4, 2, 4, 7, 1]] {
+            for nrows in [0, 1, 3] {
+                for len_offset in [None, Some(0), Some(1), Some(2)] {
+                    let columns = ids.iter().map(|&id| Column::new(id, "sku")).collect();
+                    let rows = (0..nrows)
+                        .map(|ri| {
+                            let len = match len_offset {
+                                None => ids.len(),
+                                Some(0) => 0,
+                                Some(1) => ids.len().saturating_sub(1),
+                                Some(_) => ids.len() + 1,
+                            };
+                            Row::new(
+                                100 + ri as u32,
+                                (0..len)
+                                    .map(|ci| sample[(ri + ci) % sample.len()].clone())
+                                    .collect(),
+                            )
+                        })
+                        .collect();
+                    let grid = Grid { columns, rows };
+                    for limit in [0, 1, 2, 3, 4, usize::MAX] {
+                        for filter in [
+                            None,
+                            Some(vec![]),
+                            Some(vec![4]),
+                            Some(vec![9, 2, 2]),
+                            Some(vec![1, 7, 2, 4, 99]),
+                            Some(vec![99]),
+                        ] {
+                            let mut lens = LicenseLens::open();
+                            lens.sample_clear_rows = limit;
+                            lens.allowed_columns =
+                                filter.map(|v| v.into_iter().map(ColumnId).collect());
+                            assert_eq!(
+                                lens.apply(&grid),
+                                reference(&lens, &grid),
+                                "{lens:?} on {grid:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `LicenseLens::apply` with `allowed_columns` decides which columns are allowed
+  once per grid instead of searching the list for every cell. Same output.
 - `Surface::metrics` measures columns through the lens without copying the grid
   first. Same result, no per-cell allocation.
 
