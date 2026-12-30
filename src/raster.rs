@@ -108,9 +108,26 @@ impl Pixmap {
         max_w: u32,
         scale: crate::appearance::TypeScale,
     ) {
+        if font::compose::may_have_marks(s) {
+            self.text_scaled_with(x, y, font::compose::glyphs(s), color, max_w, scale);
+        } else {
+            self.text_scaled_with(x, y, s.chars(), color, max_w, scale);
+        }
+    }
+
+    #[inline]
+    fn text_scaled_with(
+        &mut self,
+        x: u32,
+        y: u32,
+        chars: impl Iterator<Item = char>,
+        color: Rgb,
+        max_w: u32,
+        scale: crate::appearance::TypeScale,
+    ) {
         let adv = scale.advance();
         let mut cx = x;
-        for ch in s.chars() {
+        for ch in chars {
             if cx.saturating_sub(x).saturating_add(adv) > max_w {
                 break;
             }
@@ -132,11 +149,28 @@ impl Pixmap {
         max_w: u32,
         scale: crate::appearance::TypeScale,
     ) {
+        if font::compose::may_have_marks(s) {
+            self.text_clipped_with(at, clip, font::compose::glyphs(s), color, max_w, scale);
+        } else {
+            self.text_clipped_with(at, clip, s.chars(), color, max_w, scale);
+        }
+    }
+
+    #[inline]
+    fn text_clipped_with(
+        &mut self,
+        at: (i64, i64),
+        clip: Clip,
+        chars: impl Iterator<Item = char>,
+        color: Rgb,
+        max_w: u32,
+        scale: crate::appearance::TypeScale,
+    ) {
         let adv = scale.advance();
         let (x1, y1) = (i64::from(clip.x), i64::from(clip.y));
         let (x2, y2) = (x1 + i64::from(clip.w), y1 + i64::from(clip.h));
         let mut used = 0u32;
-        for ch in s.chars() {
+        for ch in chars {
             if used.saturating_add(adv) > max_w {
                 break;
             }

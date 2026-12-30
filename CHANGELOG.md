@@ -49,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `cargo bench --bench table`.
+- Decomposed accented letters (NFD) paint and measure like their precomposed
+  (NFC) equivalents when the font has the accented letter. Copied text and
+  `Frame::viewed` keep the original characters.
 
 ## [0.4.0] - 2026-09-08
 
