@@ -312,7 +312,7 @@ pub(crate) fn measure_col_widths(
         .enumerate()
         .map(|(ci, col)| match host_width(ci) {
             Some(_) => cap,
-            None => col.header.chars().count().min(cap),
+            None => crate::font::compose::painted_len(&col.header).min(cap),
         })
         .collect();
 
@@ -378,7 +378,7 @@ fn chars_if_wider(
         CellValue::Redacted => placeholder_chars,
         // UTF-8 never has more characters than bytes.
         CellValue::Text(s) if s.len() <= widest => 0,
-        CellValue::Text(s) => s.chars().count(),
+        CellValue::Text(s) => crate::font::compose::painted_len(s),
         CellValue::Int(v) => usize::from(*v < 0) + decimal_digits(v.unsigned_abs()),
         CellValue::Float { value, decimals } => {
             let magnitude = value.abs();

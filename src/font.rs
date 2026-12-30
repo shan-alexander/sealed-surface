@@ -10,8 +10,10 @@ const H: usize = 7;
 /// Hollow box: the character has no glyph.
 const MISSING: [u8; H] = [0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F];
 
+pub(crate) mod compose;
+
 pub(crate) fn measure(s: &str, scale: crate::appearance::TypeScale) -> u32 {
-    (s.chars().count() as u32).saturating_mul(scale.advance())
+    (compose::painted_len(s) as u32).saturating_mul(scale.advance())
 }
 
 /// 5×7 rows, bit 4 = leftmost pixel.

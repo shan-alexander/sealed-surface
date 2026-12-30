@@ -281,8 +281,12 @@ pixels of a 5×7 font are on**. The atlas lives in `src/font.rs`. `Pixmap` is
 RGB bytes. There is no text layer.
 
 The font covers ASCII, Western European letters and punctuation (Windows-1252),
-`₹`, `−`, `≤ ≥ ≠ ≈` and `▲ ▼ ↑ ↓ ← →`. Any other character, including a combining
-accent, paints as a hollow box, so normalize text to NFC first.
+`₹`, `−`, `≤ ≥ ≠ ≈` and `▲ ▼ ↑ ↓ ← →`. Any other character, including an
+unmatched combining accent, paints as a hollow box.
+
+A letter followed by a combining accent (as in NFD text from macOS) paints as
+one accented letter when the font has that letter, and counts as one glyph when
+measuring. The same applies to the decomposed form of `≠`.
 
 ### 3 — Encode a PNG, not a document
 
