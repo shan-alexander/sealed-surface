@@ -33,6 +33,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `2e15` or more had its axis extended by `1`, which is below the tick step or
   does nothing at that size, so it showed one repeated tick; the axis now
   extends by the value's own size. Ordinary axes are unchanged.
+- Timeseries and scatter axes work up to `f64::MAX`. A range wider than
+  `f64::MAX`, such as `-1e308` to `1e308`, overflowed to infinity, so every
+  sample but the top one was drawn at the bottom (or all at the top with nice
+  ticks) and ticks came out infinite. Ticks between `0` and `f64::MAX` also
+  overflowed. A flat series at `f64::MAX` or `1e308` could not extend its axis
+  upwards and kept a collapsed axis; it now extends downwards and sits on the
+  top edge (the bottom edge for `-f64::MAX`). Ordinary axes and the committed
+  example renders are unchanged.
 - Treemap hits point at the right row when a leaf has no visible area
   (zero, negative, non-finite, or too small to paint). `Hit::row_index` and
   `Hit::row` used to skip such leaves while `Frame::viewed` kept them, so every
