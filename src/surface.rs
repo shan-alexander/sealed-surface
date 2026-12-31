@@ -354,7 +354,14 @@ impl Surface {
     }
 
     fn paint_gridlines(&self, pm: &mut Pixmap, geom: &TableGeom) {
-        let table_w: u32 = geom.col_widths.iter().copied().sum();
+        // Layout saturates the content width at `u32::MAX`. The same limit here
+        // still covers every visible pixel, because no origin or pixmap edge
+        // lies beyond that width.
+        let table_w: u32 = geom
+            .col_widths
+            .iter()
+            .copied()
+            .fold(0u32, u32::saturating_add);
         let pad = geom.pad;
         let body_top = pad + geom.header_h;
         let grid = self.appearance.theme.grid;
@@ -578,6 +585,71 @@ mod tests {
                             window.get(x, y),
                             whole.get(x + ox, from_y),
                             "{scale:?}, origin ({ox}, {oy}), pixel ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Host widths may add up to more than `u32::MAX`. Layout already saturates
+    /// that sum, and the horizontal grid lines must run across the visible table.
+    #[test]
+    fn horizontal_gridlines_span_tables_wider_than_u32() {
+        let grid = Grid::try_new(
+            vec![Column::new(0, ""), Column::new(1, ""), Column::new(2, "")],
+            (0..3)
+                .map(|i| Row::new(i, vec![CellValue::Empty; 3]))
+                .collect(),
+        )
+        .unwrap();
+        let surface = Surface::new(SurfaceMode::Sealed, LicenseLens::open());
+        let theme = surface.theme();
+
+        for widths in [
+            [40, 50, 60],
+            [1 << 31, (1 << 31) - 20, 12],
+            [40, u32::MAX, 60],
+            [1 << 31, 1 << 31, 20],
+            [u32::MAX, u32::MAX, u32::MAX],
+        ] {
+            let total: i64 = widths.iter().map(|&w| i64::from(w)).sum();
+            let second = widths[0].min(u32::MAX - 100);
+            for origin in [0, 3, 20, second, 1 << 31, u32::MAX - 1000, u32::MAX] {
+                let viewport = Viewport::window(160, 100).scrolled(origin, 0);
+                let scale = surface.appearance.type_scale;
+                let geom = layout::layout_visible(&grid, "....", viewport, Some(&widths), scale);
+                let mut pm = Pixmap::new(geom.pixmap_w, geom.pixmap_h, theme.background).unwrap();
+                surface.paint_gridlines(&mut pm, &geom);
+
+                // Exact content coordinates, with no saturation.
+                let start = i64::from(geom.pad);
+                let end = start + total;
+                let top = geom.pad + geom.header_h;
+                for y in [geom.pad, top, top + geom.row_h, top + 2 * geom.row_h] {
+                    for x in 0..geom.pixmap_w {
+                        let content = i64::from(x) + i64::from(geom.origin_x);
+                        let expected = if content >= start && content < end {
+                            theme.grid
+                        } else {
+                            theme.background
+                        };
+                        let pixel = pm.get(x, y).unwrap();
+                        // Vertical lines cross the horizontal ones; skip them.
+                        if expected == theme.background && pixel == theme.grid {
+                            let mut boundary = start;
+                            let mut vertical = content == boundary;
+                            for w in widths {
+                                boundary = (boundary + i64::from(w)).min(i64::from(u32::MAX));
+                                vertical |= content == boundary;
+                            }
+                            if vertical {
+                                continue;
+                            }
+                        }
+                        assert_eq!(
+                            pixel, expected,
+                            "widths {widths:?}, origin {origin}, pixel ({x}, {y})"
                         );
                     }
                 }
