@@ -62,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as before.
 - Copyable TSV quotes fields containing tabs, line breaks or double quotes, so each
   value stays in its own cell.
+- Timeseries paint a marker when a series has only one sample. Previously that
+  sample was invisible unless it was drawn as the last-sample marker, including
+  when the license lens left only one sample. It now looks like any other
+  isolated sample.
 - Timeseries and scatter draw NaN and infinite samples as gaps instead of as
   readings at the top of the plot.
 
