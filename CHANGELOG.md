@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   allocation-free chunk CRCs. Output PNG bytes are bit-for-bit identical.
 
 ### Fixed
+- Table grid lines no longer overflow when host column widths add up to more
+  than `u32::MAX`. Rendering panicked in debug builds, and release builds
+  wrapped the sum, so horizontal grid lines stopped early or disappeared.
+  The sum now saturates, as it already does for `Frame::content_width`.
 - Chart / treemap numbers of magnitude `1e16` and above are written in
   scientific notation, such as `4e29`. Two-decimal formatting writes the exact
   decimal expansion, so `4e29` was labelled `399999999999999965732603428864`,
