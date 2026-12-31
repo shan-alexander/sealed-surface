@@ -70,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   column widths are faster on large grids. Widths are unchanged.
 
 ### Added
+- Embedded 5×7 font now covers all 128 Latin Extended-A characters (`U+0100..=U+017F`: Polish, Czech, Slovak, Hungarian, Turkish, Romanian, Baltic, Croatian, Esperanto, and more) in a dense static lookup table instead of painting missing-glyph boxes.
 - `cargo bench --bench table`.
 
 ## [0.4.0] - 2026-09-08
