@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `Surface::metrics` measures columns through the lens without copying the grid
   first. Same result, no per-cell allocation.
+- Faster PNG encoding and pixmap initialization: chunked Adler-32, compile-time
+  DEFLATE code tables, 8-byte match scanning, periodic hash-skipping, and
+  allocation-free chunk CRCs. Output PNG bytes are bit-for-bit identical.
 
 ### Fixed
 - Chart / treemap numbers of magnitude `1e16` and above are written in

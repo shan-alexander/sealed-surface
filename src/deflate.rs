@@ -6,7 +6,10 @@
 /// Compress `data` as zlib (CMF/FLG + DEFLATE + Adler-32).
 #[must_use]
 pub fn zlib_deflate(data: &[u8]) -> Vec<u8> {
-    let mut out = vec![0x78, 0x01];
+    let cap = (data.len() / 8).clamp(64, 65_536);
+    let mut out = Vec::with_capacity(cap);
+    out.push(0x78);
+    out.push(0x01);
     deflate_fixed(&mut out, data);
     out.extend_from_slice(&adler32(data).to_be_bytes());
     out
@@ -39,17 +42,26 @@ pub fn zlib_inflate(src: &[u8]) -> Result<Vec<u8>, &'static str> {
 }
 
 pub(crate) fn adler32(data: &[u8]) -> u32 {
+    // Largest byte count where `b` cannot overflow u32 before modulo reduction.
+    const NMAX: usize = 5552;
+    const MOD: u32 = 65_521;
+
     let mut a = 1u32;
     let mut b = 0u32;
-    for &byte in data {
-        a += u32::from(byte);
-        if a >= 65521 {
-            a -= 65521;
+    for chunk in data.chunks(NMAX) {
+        let mut blocks = chunk.chunks_exact(16);
+        for block in &mut blocks {
+            for &byte in block {
+                a += u32::from(byte);
+                b += a;
+            }
         }
-        b += a;
-        if b >= 65521 {
-            b -= 65521;
+        for &byte in blocks.remainder() {
+            a += u32::from(byte);
+            b += a;
         }
+        a %= MOD;
+        b %= MOD;
     }
     (b << 16) | a
 }
@@ -61,6 +73,7 @@ fn deflate_fixed(out: &mut Vec<u8>, data: &[u8]) {
 
     let mut i = 0usize;
     let mut head = [u32::MAX; HASH];
+    let hash_limit = data.len().saturating_sub(MIN_MATCH - 1);
     while i < data.len() {
         let mut best_len = 0u32;
         let mut best_dist = 0u32;
@@ -71,12 +84,12 @@ fn deflate_fixed(out: &mut Vec<u8>, data: &[u8]) {
                 let dist = i as u32 - prev;
                 if dist > 0 && dist <= MAX_DIST {
                     let p = prev as usize;
-                    let max = (data.len() - i).min(MAX_MATCH);
-                    let mut n = 0usize;
-                    while n < max && data[p + n] == data[i + n] {
-                        n += 1;
-                    }
-                    if n >= MIN_MATCH {
+                    if data[p] == data[i]
+                        && data[p + 1] == data[i + 1]
+                        && data[p + 2] == data[i + 2]
+                    {
+                        let max = (data.len() - i).min(MAX_MATCH);
+                        let n = 3 + match_len(&data[p + 3..p + max], &data[i + 3..i + max]);
                         best_len = n as u32;
                         best_dist = dist;
                     }
@@ -88,10 +101,16 @@ fn deflate_fixed(out: &mut Vec<u8>, data: &[u8]) {
             write_len(&mut bw, best_len);
             write_dist(&mut bw, best_dist);
             let end = i + best_len as usize;
-            i += 1;
-            while i < end && i + MIN_MATCH <= data.len() {
-                head[hash3(&data[i..])] = i as u32;
-                i += 1;
+            let hash_end = end.min(hash_limit);
+            // Any position `pos < end - best_dist - 2` has the exact same 3-byte
+            // slice as `pos + best_dist < end`, so its hash entry would be
+            // overwritten before the loop finishes. Starting at the tail leaves
+            // `head` bit-for-bit identical while skipping redundant inserts on
+            // solid-color runs.
+            let mut j = (i + 1).max(end.saturating_sub(best_dist as usize + (MIN_MATCH - 1)));
+            while j < hash_end {
+                head[hash3(&data[j..])] = j as u32;
+                j += 1;
             }
             i = end;
         } else {
@@ -108,41 +127,95 @@ const MIN_MATCH: usize = 3;
 const MAX_MATCH: usize = 258;
 const MAX_DIST: u32 = 32_768;
 
+#[inline]
 fn hash3(b: &[u8]) -> usize {
     let x = u32::from(b[0]) | (u32::from(b[1]) << 8) | (u32::from(b[2]) << 16);
     (x.wrapping_mul(0x1e35_a7bd) >> (32 - 12)) as usize
 }
 
+#[inline]
+fn match_len(a: &[u8], b: &[u8]) -> usize {
+    let mut n = 0usize;
+    for (ca, cb) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
+        let x = u64::from_le_bytes([ca[0], ca[1], ca[2], ca[3], ca[4], ca[5], ca[6], ca[7]]);
+        let y = u64::from_le_bytes([cb[0], cb[1], cb[2], cb[3], cb[4], cb[5], cb[6], cb[7]]);
+        let diff = x ^ y;
+        if diff != 0 {
+            return n + (diff.trailing_zeros() >> 3) as usize;
+        }
+        n += 8;
+    }
+    while n < a.len() && a[n] == b[n] {
+        n += 1;
+    }
+    n
+}
+
+const LIT_CODE: [(u16, u8); 286] = make_lit_codes();
+const LEN_CODE: [(u32, u8); 256] = make_len_codes();
+const REV5: [u32; 30] = make_rev5();
+
+const fn make_lit_codes() -> [(u16, u8); 286] {
+    let mut table = [(0u16, 0u8); 286];
+    let mut lit = 0usize;
+    while lit < 286 {
+        let (code, bits) = if lit <= 143 {
+            (revbits((lit as u32) + 0x30, 8), 8)
+        } else if lit <= 255 {
+            (revbits((lit as u32) - 144 + 0x190, 9), 9)
+        } else if lit <= 279 {
+            (revbits((lit as u32) - 256, 7), 7)
+        } else {
+            (revbits((lit as u32) - 280 + 0xc0, 8), 8)
+        };
+        table[lit] = (code as u16, bits);
+        lit += 1;
+    }
+    table
+}
+
+const fn make_len_codes() -> [(u32, u8); 256] {
+    let mut table = [(0u32, 0u8); 256];
+    let mut idx = 0usize;
+    while idx < 256 {
+        let (sym, extra_n, extra) = length_sym((idx + 3) as u32);
+        let (lit_code, lit_bits) = LIT_CODE[sym as usize];
+        let packed = (lit_code as u32) | (extra << lit_bits);
+        table[idx] = (packed, lit_bits + extra_n as u8);
+        idx += 1;
+    }
+    table
+}
+
+const fn make_rev5() -> [u32; 30] {
+    let mut table = [0u32; 30];
+    let mut i = 0usize;
+    while i < 30 {
+        table[i] = revbits(i as u32, 5);
+        i += 1;
+    }
+    table
+}
+
+#[inline]
 fn write_lit(bw: &mut BitWriter<'_>, lit: u16) {
-    if lit <= 143 {
-        bw.bits(revbits(u32::from(lit) + 0x30, 8), 8);
-    } else if lit <= 255 {
-        bw.bits(revbits(u32::from(lit) - 144 + 0x190, 9), 9);
-    } else if lit <= 279 {
-        bw.bits(revbits(u32::from(lit) - 256, 7), 7);
-    } else {
-        bw.bits(revbits(u32::from(lit) - 280 + 0xc0, 8), 8);
-    }
+    let (code, nbits) = LIT_CODE[lit as usize];
+    bw.bits(u32::from(code), u32::from(nbits));
 }
 
+#[inline]
 fn write_len(bw: &mut BitWriter<'_>, len: u32) {
-    let (sym, extra_n, extra) = length_sym(len);
-    write_lit(bw, sym);
-    if extra_n > 0 {
-        bw.bits(extra, extra_n);
-    }
+    let (code, nbits) = LEN_CODE[(len - 3) as usize];
+    bw.bits(code, u32::from(nbits));
 }
 
+#[inline]
 fn write_dist(bw: &mut BitWriter<'_>, dist: u32) {
     let (sym, extra_n, extra) = dist_sym(dist);
-    bw.bits(revbits(sym, 5), 5);
-    if extra_n > 0 {
-        bw.bits(extra, extra_n);
-    }
+    bw.bits(REV5[sym as usize] | (extra << 5), 5 + extra_n);
 }
 
-fn length_sym(len: u32) -> (u16, u32, u32) {
-    debug_assert!((3..=258).contains(&len));
+const fn length_sym(len: u32) -> (u16, u32, u32) {
     if len == 258 {
         return (285, 0, 0);
     }
@@ -169,43 +242,34 @@ fn length_sym(len: u32) -> (u16, u32, u32) {
     }
 }
 
+#[inline]
 fn dist_sym(dist: u32) -> (u32, u32, u32) {
     debug_assert!((1..=MAX_DIST).contains(&dist));
     let d = dist - 1;
     if d < 4 {
         return (d, 0, 0);
     }
-    let mut extra = 1u32;
-    let mut base = 4u32;
-    let mut sym = 4u32;
-    loop {
-        let span = 1u32 << extra;
-        if d < base + span * 2 {
-            let slot = (d - base) >> extra;
-            let lo = base + (slot << extra);
-            return (sym + slot, extra, d - lo);
-        }
-        base += span * 2;
-        extra += 1;
-        sym += 2;
-        if extra > 13 {
-            return (29, 13, d.saturating_sub(24576));
-        }
-    }
+    let msb = 31 - d.leading_zeros();
+    let extra_n = msb - 1;
+    let sym = (extra_n + 1) * 2 + ((d >> extra_n) & 1);
+    let extra = d & ((1u32 << extra_n) - 1);
+    (sym, extra_n, extra)
 }
 
-fn revbits(mut v: u32, n: u32) -> u32 {
+const fn revbits(mut v: u32, n: u32) -> u32 {
     let mut r = 0u32;
-    for _ in 0..n {
+    let mut i = 0u32;
+    while i < n {
         r = (r << 1) | (v & 1);
         v >>= 1;
+        i += 1;
     }
     r
 }
 
 struct BitWriter<'a> {
     out: &'a mut Vec<u8>,
-    acc: u32,
+    acc: u64,
     n: u32,
 }
 
@@ -214,17 +278,23 @@ impl<'a> BitWriter<'a> {
         Self { out, acc: 0, n: 0 }
     }
 
+    #[inline]
     fn bits(&mut self, val: u32, nbits: u32) {
-        self.acc |= val << self.n;
+        self.acc |= u64::from(val) << self.n;
         self.n += nbits;
+        if self.n >= 32 {
+            self.out.extend_from_slice(&(self.acc as u32).to_le_bytes());
+            self.acc >>= 32;
+            self.n -= 32;
+        }
+    }
+
+    fn flush(&mut self) {
         while self.n >= 8 {
             self.out.push(self.acc as u8);
             self.acc >>= 8;
             self.n -= 8;
         }
-    }
-
-    fn flush(&mut self) {
         if self.n > 0 {
             self.out.push(self.acc as u8);
             self.acc = 0;
@@ -472,5 +542,55 @@ mod tests {
         let mut d = (0u8..=40).collect::<Vec<_>>();
         d.extend_from_slice(&d.clone());
         roundtrip(&d);
+    }
+
+    #[test]
+    fn adler32_matches_bytewise_across_nmax() {
+        fn slow(data: &[u8]) -> u32 {
+            let mut a = 1u32;
+            let mut b = 0u32;
+            for &byte in data {
+                a = (a + u32::from(byte)) % 65_521;
+                b = (b + a) % 65_521;
+            }
+            (b << 16) | a
+        }
+
+        for len in [0usize, 1, 15, 16, 17, 5551, 5552, 5553, 11_104, 11_105] {
+            let max_bytes = vec![0xFFu8; len];
+            assert_eq!(adler32(&max_bytes), slow(&max_bytes), "0xFF len {len}");
+            let ramp: Vec<u8> = (0..len)
+                .map(|i| (i.wrapping_mul(37) & 0xFF) as u8)
+                .collect();
+            assert_eq!(adler32(&ramp), slow(&ramp), "ramp len {len}");
+        }
+    }
+
+    #[test]
+    fn dist_sym_matches_reference_for_all_distances() {
+        fn slow_dist_sym(dist: u32) -> (u32, u32, u32) {
+            let d = dist - 1;
+            if d < 4 {
+                return (d, 0, 0);
+            }
+            let mut extra = 1u32;
+            let mut base = 4u32;
+            let mut sym = 4u32;
+            loop {
+                let span = 1u32 << extra;
+                if d < base + span * 2 {
+                    let slot = (d - base) >> extra;
+                    let lo = base + (slot << extra);
+                    return (sym + slot, extra, d - lo);
+                }
+                base += span * 2;
+                extra += 1;
+                sym += 2;
+            }
+        }
+
+        for dist in 1..=MAX_DIST {
+            assert_eq!(dist_sym(dist), slow_dist_sym(dist), "dist {dist}");
+        }
     }
 }
