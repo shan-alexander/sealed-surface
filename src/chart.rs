@@ -306,10 +306,10 @@ fn render_plot(
                 prev = None;
                 continue;
             }
-            // A sample with a gap on both sides has no segment to show it.
-            let isolated = prev.is_none()
-                && series.points.len() > 1
-                && !series.points.get(pi + 1).is_some_and(|p| p.is_present());
+            // A sample with no neighbouring present sample, including the only
+            // sample in a series, has no segment to show it.
+            let isolated =
+                prev.is_none() && !series.points.get(pi + 1).is_some_and(|p| p.is_present());
             let px = map_x(pt.x, xmin, xmax, plot_x0, plot_w);
             let py = map_y(pt.y, ymin, ymax, plot_y0, plot_h);
             if kind == PlotKind::Line {
