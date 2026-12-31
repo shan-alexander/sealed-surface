@@ -94,11 +94,13 @@ fn ordinary_labels_keep_the_default_gutter() {
 
 #[test]
 fn gutter_never_takes_more_than_half_the_frame() {
-    // More than a hundred digits: no gutter could hold this label.
-    let ys = [1e120, 2e120, 4e120];
+    // Sixteen-digit labels in the largest type: wider than half the frame, so
+    // no gutter could hold them. (Values from 1e16 up are written in scientific
+    // notation now, so they no longer make labels this long.)
+    let ys = [1e15, 2e15, 4e15];
     let (_, plot_start) = label_end_and_plot_start(
-        &render(ys, Appearance::compact(), 400, false),
-        TypeScale::Compact,
+        &render(ys, Appearance::xlarge(), 400, false),
+        TypeScale::XLarge,
     );
     assert_eq!(plot_start, 200);
     // A frame narrower than the default gutter still renders.

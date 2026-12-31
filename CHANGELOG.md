@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first. Same result, no per-cell allocation.
 
 ### Fixed
+- Chart / treemap numbers of magnitude `1e16` and above are written in
+  scientific notation, such as `4e29`. Two-decimal formatting writes the exact
+  decimal expansion, so `4e29` was labelled `399999999999999965732603428864`,
+  and labels at `1e120` ran past a hundred digits and crowded the plot. This
+  covers axis tick labels, sample and leaf tooltips, treemap leaf labels,
+  copyable series / treemap TSV and `Frame::viewed`. Tick labels on one axis
+  share one style. Values below `1e16` are formatted as before. Collapsed ticks
+  (all equal, so the step is zero) on a scientific axis no longer panic with
+  "Formatting argument out of range"; the tick is written on its own.
 - Timeseries and scatter axes keep their scale for very small spans and very
   large flat values. A series spanning less than `1e-9`, such as `1e-10` to
   `5e-10`, was treated as flat and drawn as a straight line on a `0` to `1.2`
